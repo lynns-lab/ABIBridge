@@ -35,7 +35,7 @@ let symbol = try runtime.resolveAndWait(
 )
 ```
 
-See [symbol lookup](https://lynnswap.github.io/ABIBridge/documentation/abibridge/symbollookup) for scopes and optional preparation.
+See [symbol lookup](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/symbollookup) for scopes and optional preparation.
 
 ### Call C++ by its declaration
 
@@ -51,7 +51,7 @@ let sum = try unsafe add.unsafeInvoke(20, 22)
 
 Use `.c(.function(...))` for C declarations. Save a reusable request with `NativeRequest.c(...)` or `NativeRequest.cxx(...)`.
 
-For C++ object methods, bind receiver storage with `cxxObject` and resolve `.cxx(.method(...))` or, for a selected virtual slot, `.cxx(.virtualMethod(...))`. See [C++ object calls](https://lynnswap.github.io/ABIBridge/documentation/abibridge/cxxobjectinvocation) for signatures, table ownership, and unsafe virtual resolution.
+For C++ object methods, bind receiver storage with `cxxObject` and resolve `.cxx(.method(...))` or, for a selected virtual slot, `.cxx(.virtualMethod(...))`. See [C++ object calls](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/cxxobjectinvocation) for signatures, table ownership, and unsafe virtual resolution.
 
 ### Call Swift by its source-level name
 
@@ -64,7 +64,7 @@ let decorate = try runtime.resolveAndWait(.swift(.function(
 let message = try unsafe decorate.unsafeInvoke("Hello")
 ```
 
-Save a reusable request with `NativeRequest.swift(.function(...))`. Native async functions use `await` during invocation; see [Swift function calls](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftfunctioninvocation).
+Save a reusable request with `NativeRequest.swift(.function(...))`. Native async functions use `await` during invocation; see [Swift function calls](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftfunctioninvocation).
 
 Generic declarations use the same callable handles with explicit type arguments:
 
@@ -76,7 +76,7 @@ let echo = try runtime.resolveAndWait(.swift(.function(
 let message = try unsafe echo.unsafeInvoke("Hello")
 ```
 
-See [Swift generic calls](https://lynnswap.github.io/ABIBridge/documentation/abibridge/genericswiftvalues) for constraints, packs, and generic members. [Swift closure values](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftclosurevalues) covers closures in tuples; [argument conventions](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftargumentconventions) covers replacing values through `NativeSwiftInout`.
+See [Swift generic calls](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/genericswiftvalues) for constraints, packs, and generic members. [Swift closure values](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftclosurevalues) covers closures in tuples; [argument conventions](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftargumentconventions) covers replacing values through `NativeSwiftInout`.
 
 ### Call Swift type members
 
@@ -91,7 +91,7 @@ func readTitle(from renderer: AnyObject) async throws -> String {
 }
 ```
 
-The same request resolves on `runtime.object(renderer)` to bind the receiver, which stays in the caller's isolation domain. See [Swift types and members](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftmemberinvocation) for initializers, static methods, and properties.
+The same request resolves on `runtime.object(renderer)` to bind the receiver, which stays in the caller's isolation domain. See [Swift types and members](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftmemberinvocation) for initializers, static methods, and properties.
 
 ### Call an existing Objective-C instance
 
@@ -108,7 +108,7 @@ try unsafe setImage.unsafeInvoke(image, true)
 try unsafe setImage.unsafeInvoke(nil, false)
 ```
 
-Use `.objc(.imp(...))` to capture a fixed implementation. See [Objective-C calls](https://lynnswap.github.io/ABIBridge/documentation/abibridge/objectivecinvocation) for message dispatch and receiver ownership.
+Use `.objc(.imp(...))` to capture a fixed implementation. See [Objective-C calls](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/objectivecinvocation) for message dispatch and receiver ownership.
 
 ### Display a native SwiftUI view
 
@@ -127,15 +127,15 @@ Place `panel` in your SwiftUI hierarchy or a standard hosting controller. It ret
 
 ## Documentation
 
-More examples and API contracts are available in [DocC](https://lynnswap.github.io/ABIBridge/documentation/abibridge/):
+More examples and API contracts are available in [DocC](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/):
 
-- [C and C++ functions](https://lynnswap.github.io/ABIBridge/documentation/abibridge/cfunctioninvocation) and [C++ object methods](https://lynnswap.github.io/ABIBridge/documentation/abibridge/cxxobjectinvocation)
-- [Swift types and members](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftmemberinvocation) and [custom value adapters](https://lynnswap.github.io/ABIBridge/documentation/abibridge/nativevalueadapters)
-- [SwiftUI hosting, concrete values, and opaque views](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftuiinteroperability)
-- [Symbol lookup](https://lynnswap.github.io/ABIBridge/documentation/abibridge/symbollookup) and [C/C++/Objective-C++ interfaces](https://lynnswap.github.io/ABIBridge/documentation/abibridge/nativeinspection)
-- [Hooks and replacements](https://lynnswap.github.io/ABIBridge/documentation/abibridge/hooksandreplacements)
-- [Migrating from earlier APIs](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftapimigration)
-- [Memory reads](https://lynnswap.github.io/ABIBridge/documentation/abibridge/nativememory) and [pointer discovery](https://lynnswap.github.io/ABIBridge/documentation/abibridge/pointerdiscovery)
+- [C and C++ functions](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/cfunctioninvocation) and [C++ object methods](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/cxxobjectinvocation)
+- [Swift types and members](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftmemberinvocation) and [custom value adapters](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/nativevalueadapters)
+- [SwiftUI hosting, concrete values, and opaque views](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftuiinteroperability)
+- [Symbol lookup](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/symbollookup) and [C/C++/Objective-C++ interfaces](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/nativeinspection)
+- [Hooks and replacements](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/hooksandreplacements)
+- [Migrating from earlier APIs](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftapimigration)
+- [Memory reads](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/nativememory) and [pointer discovery](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/pointerdiscovery)
 
 For build and test instructions, see [CONTRIBUTING.md](CONTRIBUTING.md).
 

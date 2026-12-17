@@ -41,6 +41,6 @@ For a result that does not conform to View, construction throws ABIInvocationErr
 
 ## Supported integration paths
 
-NativeSwiftView wraps owned opaque results using the provider's View conformance. It does not supply SwiftUI value layouts, synthesize generic arguments, or call undocumented SwiftUI APIs. For compiled hosts, explicit Text/Image/Color/AnyView layouts, and compiled generic specializations, see [SwiftUI interoperability](https://lynnswap.github.io/ABIBridge/documentation/abibridge/swiftuiinteroperability).
+NativeSwiftView wraps owned opaque results using the provider's View conformance. It does not supply SwiftUI value layouts, synthesize generic arguments, or call undocumented SwiftUI APIs. For compiled hosts, explicit Text/Image/Color/AnyView layouts, and compiled generic specializations, see [SwiftUI interoperability](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/swiftuiinteroperability).
 
 State and view identity follow normal SwiftUI behavior. An Observable model captured by the native view continues to drive updates, and native callbacks can be retained by the view. Replacing the erased underlying type follows AnyView's standard hierarchy replacement semantics.
