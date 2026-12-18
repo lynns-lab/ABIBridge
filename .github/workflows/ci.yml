@@ -27,7 +27,9 @@ jobs:
     # A pull request's run validates the tree that its merge produces. When the
     # pull request was up to date, the merge commit pushed to main has that tree.
     if: github.event_name != 'pull_request' || github.event.action != 'closed'
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -44,21 +46,25 @@ jobs:
           # Any failed lookup leaves the tree unvalidated, so every job runs.
           task_validated=false
           if [[ "$EVENT_NAME" == push ]]; then
-            task_commit=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" \
-              --jq '"\(.tree.sha) \(.parents[1].sha // "")"' || true)
+            api() {
+              curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
+            }
+            task_commit=$(api "git/commits/$GITHUB_SHA" | jq -r \
+              '"\(.tree.sha) \(.parents[1].sha // "")"' || true)
             read -r task_tree task_head <<< "$task_commit" || true
             task_run=
             if [[ -n "$task_tree" && -n "$task_head" ]]; then
               # A run names the tree itself, so the record counts only from a
               # run for the commit that this merge brought in: a pull request
               # cannot vouch for a tree that its own merge did not produce.
-              task_run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-validated-tree-$task_tree" \
-                --jq '.artifacts[] | select(.expired == false and .workflow_run.repository_id == .workflow_run.head_repository_id) | "\(.workflow_run.head_sha) \(.workflow_run.id)"' \
+              task_run=$(api "actions/artifacts?name=ci-validated-tree-$task_tree" | jq -r \
+                '.artifacts[] | select(.expired == false and .workflow_run.repository_id == .workflow_run.head_repository_id) | "\(.workflow_run.head_sha) \(.workflow_run.id)"' \
                 | awk -v head="$task_head" '$1 == head { print $2; exit }' || true)
             fi
             if [[ -n "$task_run" ]]; then
-              task_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$task_run" \
-                --jq '"\(.event) \(.conclusion) \(.path)"' || true)
+              task_state=$(api "actions/runs/$task_run" | jq -r \
+                '"\(.event) \(.conclusion) \(.path)"' || true)
               if [[ "$task_state" == "pull_request success .github/workflows/ci.yml" ]]; then
                 task_validated=true
                 echo "Run $task_run validated tree $task_tree."
@@ -70,7 +76,9 @@ jobs:
   release-tests:
     name: Release and CI automation tests
     if: github.event_name != 'pull_request' || github.event.action != 'closed'
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       devices: ${{ steps.coverage.outputs.devices }}
@@ -94,7 +102,9 @@ jobs:
     name: Runtime and compiler codegen (Xcode 27)
     needs: prior-validation
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' }}
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,11 +117,16 @@ jobs:
         run: |
           # The hosted image can lag behind Xcode releases.
           version=27.3
-          if [[ ! -d "/Applications/Xcode_${version}.app/Contents/Developer" ]]; then
-            echo "::notice::Xcode 27.3 is unavailable on this runner. Using 27.2."
-            version=27.2
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            DEVELOPER_DIR="$(xcode-select -p)"
+          else
+            if [[ ! -d "/Applications/Xcode_${version}.app/Contents/Developer" ]]; then
+              echo "::notice::Xcode 27.3 is unavailable on this runner. Using 27.2."
+              version=27.2
+            fi
+            DEVELOPER_DIR="/Applications/Xcode_${version}.app/Contents/Developer"
           fi
-          export DEVELOPER_DIR="/Applications/Xcode_${version}.app/Contents/Developer"
+          export DEVELOPER_DIR
           {
             echo "DEVELOPER_DIR=$DEVELOPER_DIR"
             echo "XCODE_VERSION=$version"
@@ -150,7 +165,9 @@ jobs:
     name: Consumers (Xcode 27)
     needs: prior-validation
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' }}
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -185,7 +202,9 @@ jobs:
     name: Public API (Xcode 27)
     needs: prior-validation
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' }}
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,7 +241,9 @@ jobs:
     name: Apple device SDK builds (${{ matrix.platforms }}, Xcode 27)
     needs: [prior-validation, release-tests]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' && needs.release-tests.outputs.devices != 'false' }}
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 40
     env:
       ABI_DEVICE_PLATFORMS: ${{ matrix.platforms }}
@@ -280,7 +301,9 @@ jobs:
     name: iOS Simulator (Xcode 27)
     needs: [prior-validation, release-tests]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' && needs.release-tests.outputs.simulator != 'false' }}
-    runs-on: xcode-27
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -330,7 +353,9 @@ jobs:
            (needs.release-tests.outputs.devices == 'false' && needs.platform-builds.result == 'skipped')) &&
           (needs.simulator-tests.result == 'success' ||
            (needs.release-tests.outputs.simulator == 'false' && needs.simulator-tests.result == 'skipped')) }}
-    runs-on: ubuntu-24.04
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Name the tree this run validated
@@ -338,7 +363,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          task_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          task_tree=$(curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" | jq -er .tree.sha)
           echo "$task_tree" > "$RUNNER_TEMP/validated-tree"
           echo "sha=$task_tree" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
