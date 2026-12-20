@@ -122,7 +122,3 @@ The declared ABI, ownership, and isolation must match the native entry. Source n
 For an opaque result whose concrete payload is known, resolve its full `-> some` declaration with a matching `declaredAs:` signature and the concrete payload in `as:`. The hook and `proceed` preserve that declaration's return convention, including indirect results for scalar and String payloads.
 
 This interface operates on function imports. Swift receiver and metadata-dispatch hooks are described in <doc:SwiftMethodHooks>. Use <doc:SwiftImportedReplacements> when the replacement itself is compiler-generated code and explicit physical restoration is required.
-
-## Verification
-
-Compiled fixtures and external consumers cover generic selection, sync/async chains, ownership, error recovery, isolation, invalidation, and failed-installation cleanup. Device execution and compiler checks are recorded in the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md).

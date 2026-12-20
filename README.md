@@ -8,7 +8,7 @@ Resolve mangled Swift and C++ symbols by source-level name, and call supported n
 - arm64 or arm64e
 - Xcode on macOS with Swift 6.4+
 
-In Xcode, add `https://github.com/lynnswap/ABIBridge` as a package dependency and select the `ABIBridge` product. Add `ABIBridgeSwiftUI` if you need to display native SwiftUI views.
+In Xcode, add `https://github.com/lynns-lab/ABIBridge` as a package dependency and select the `ABIBridge` product. Add `ABIBridgeSwiftUI` if you need to display native SwiftUI views.
 
 ## What you can do
 

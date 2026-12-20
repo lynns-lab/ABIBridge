@@ -4,7 +4,7 @@ Use an Apple silicon Mac with Xcode and Swift 6.4 or later. Create a topic branc
 
 ## Select Xcode
 
-CI and DocC use Xcode 27.3. Until all [hosted runners](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md) include it, jobs use 27.2 when 27.3 is absent and log the selected version. To choose an installed version for your shell, set `DEVELOPER_DIR` and confirm the toolchain:
+To choose an installed version for your shell, set `DEVELOPER_DIR` and confirm the toolchain:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer
@@ -146,7 +146,7 @@ xcodebuild build -scheme ABIBridge \
 
 Replace `iOS` with `visionOS`, `watchOS`, or `tvOS` as needed. For watchOS, add `WATCHOS_DEPLOYMENT_TARGET=27.0` so dependencies use the supported deployment range. Repeat with `-scheme ABIBridgeSwiftUI` when changing the optional SwiftUI product.
 
-### CI and release automation
+### Workflow checks
 
 Check changes to workflows or their Python helpers without creating GitHub resources:
 
@@ -157,36 +157,6 @@ actionlint -ignore '^label "xcode-27" is unknown\.'
 
 Older `actionlint` versions do not recognize GitHub's [official `xcode-27` runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners). The command ignores that specific warning and still checks other runner labels.
 
-## What CI runs
-
-[CI](.github/workflows/ci.yml) runs three macOS jobs for every pull request. It adds device SDK builds and iOS Simulator tests according to the targets each job covers. All six jobs run on `xcode-27`.
-
-| Job | Coverage | Checks |
-| --- | --- | --- |
-| Runtime and compiler codegen | Every PR | macOS Core and Runtime tests and compiler probes for arm64 and arm64e |
-| Consumers | Every PR | Focused external consumers and the SwiftUI consumer |
-| Public API | Every PR | Manifest and whitespace checks and the public API suite in four processes |
-| iOS and tvOS SDKs | Device builds | Both products for iOS and tvOS and a Release build of the arm64 validation app for iOS |
-| visionOS and watchOS SDKs | Device builds | Both products for visionOS and watchOS |
-| iOS Simulator | Simulator tests | Core and Runtime tests |
-
-The Linux automation job compares the proposed merge with the PR base. [The selection script](scripts/ci_platforms.py) combines the following rules for all changed paths, including both sides of a rename.
-
-- Documentation and host-only tests or tools need only the three macOS jobs.
-- Swift sources in the public ABIBridge and ABIBridgeSwiftUI targets add both device build jobs. The Simulator scheme does not link those targets.
-- Swift tests in ABIBridgeCoreTests and ABIBridgeRuntimeTests add the Simulator job.
-- Core, Runtime, Objective-C++, shared fixtures, package configuration, workflow changes and unclassified paths need all six jobs. A failed comparison also selects all six.
-
-Manual CI runs and release validation always run all six jobs. A push to `main` reuses a successful PR run for the same merge tree and head commit. Without that record, it runs all six jobs.
-
-Timing loops, stress tests, full external consumer combinations, and architecture probes run locally.
-
-The matrix checks metadata, calling conventions, image loading, and compiler workarounds in generic public entry points. The `xcode-27` runner uses macOS 27. Device pointer authentication requires execution on matching hardware.
-
-Independent checks continue after failures. CI keeps failed package and Simulator test logs and `.xcresult` bundles for seven days. All selected jobs must succeed. Closing a pull request cancels its superseded validation. Older release targets without the runtime target use their original package and consumer suites. DocC builds run separately when `main` changes.
-
-See [Runtime boundaries and CI coverage](Docs/RuntimeArchitecture.md) for module responsibilities, ownership, and the test contracts behind this split.
-
 ## Find the relevant fixtures
 
 | Location | Purpose |
@@ -196,10 +166,8 @@ See [Runtime boundaries and CI coverage](Docs/RuntimeArchitecture.md) for module
 | [Tests/ABIBridgeTests](Tests/ABIBridgeTests) | Package tests organized by API and behavior |
 | [Tests/NativeConsumer](Tests/NativeConsumer) | External clients that import and link the public product |
 | [Tests/ManagedSwiftFixtures](Tests/ManagedSwiftFixtures) and [Tests/ManagedSwiftAdapters](Tests/ManagedSwiftAdapters) | Separately compiled Swift types and adapters, including library-evolution boundaries |
-| [Tests/ArchitectureValidation](Tests/ArchitectureValidation/README.md) | Architecture probes, device modes, and recorded execution results |
+| [Tests/ArchitectureValidation](Tests/ArchitectureValidation/README.md) | Running device probes and reading their reports |
 | [scripts](scripts) | Compiler probes, build helpers, and automation |
-
-API contracts belong in the [DocC guides](Sources/ABIBridge/ABIBridge.docc/ABIBridge.md), test cases with their fixtures, and device observations in the architecture validation guide.
 
 ## Run on a physical device
 
@@ -212,19 +180,15 @@ bash scripts/build-device-validation.sh arm64e \
   DEVELOPMENT_TEAM=YOUR_TEAM_ID -allowProvisioningUpdates
 ```
 
-The helper accepts `arm64`, `arm64e`, and `arm64e.x1`, followed by extra `xcodebuild` options. For arm64e.x1, use Xcode 27 or later and consult the [recorded build-service requirements](https://github.com/lynnswap/ABIBridge/issues/103#issuecomment-5846529137). The [iPhone Duo run](Tests/ArchitectureValidation/README.md#iphone-duo-validation) used Xcode 27.3 with Custom Xcode Build Service 0.5.6.
+The helper accepts `arm64`, `arm64e`, and `arm64e.x1`, followed by extra `xcodebuild` options. For arm64e.x1, use Xcode 27 or later and consult the [recorded build-service requirements](https://github.com/lynns-lab/ABIBridge/issues/103#issuecomment-5846529137).
 
 Set `ABI_VALIDATION_CONFIGURATION=Debug` for a diagnostic build. For compilation without signing, pass `CODE_SIGNING_ALLOWED=NO`. Default products are under `.build/device-validation/<architecture>/Build/Products/Release-iphoneos`.
 
 Run probes in separate launches. Each writes `Documents/architecture-<mode>.json`, shareable from the result view. A start marker alone means the probe did not finish. Report protected-memory refusal separately from successful mutation.
 
-The hidden `tamper` probe corrupts a pointer signature. Run it separately after `native` passes with `pacCompiled: true` in the same build, then confirm the expected authentication failure in the crash report. See the [architecture validation guide](Tests/ArchitectureValidation/README.md) for probe details and evidence. Keep credentials, provisioning profiles, and device identifiers out of the repository.
+The hidden `tamper` probe corrupts a pointer signature. Run it separately after `native` passes with `pacCompiled: true` in the same build, then confirm the expected authentication failure in the crash report. See the [architecture validation guide](Tests/ArchitectureValidation/README.md) for probe instructions. Keep credentials, provisioning profiles, and device identifiers out of the repository.
 
 ## Update documentation
-
-The public interfaces are the `ABIBridge` Swift module, the consumer headers listed in the native interface guide, and the optional `ABIBridgeSwiftUI` product. `ABIBridge/ABIBridge.h` and `ABIBridge/ABIBridge.hpp` collect the C and C++ interfaces.
-
-Package sources and ABI fixtures use explicit `ABIBridgeCore.Backend` and `ABIBridgeObjCXX.Backend` imports for loader, call-interface, Swift metadata, and replacement transports. Native fixtures include those declarations from the corresponding `Backend/` directories. Keep public value-layout, pointer-authentication schema, and hook-effect types in the consumer headers; public C++ inline wrappers must include their dependencies directly. Run `python3 scripts/check-native-header-contract.py` when changing this boundary; the native consumer script also runs it.
 
 Describe public API contracts in DocC comments and longer guides in the relevant module's DocC catalog. Keep the README focused on installation and quick-start examples. Write prose without manual line wrapping.
 
@@ -238,7 +202,7 @@ Build the static site locally:
 bash scripts/build-documentation.sh
 ```
 
-The script merges both module catalogs into `.build/documentation` and treats their DocC warnings as errors; dependency warnings remain separate. Optional arguments select the output directory and hosting base path. Pushes to `main` deploy the site to GitHub Pages. Pull requests do not run a documentation job.
+The script merges both module catalogs into `.build/documentation` and treats their DocC warnings as errors; dependency warnings remain separate. Optional arguments select the output directory and hosting base path.
 
 ## Measure performance
 
@@ -257,39 +221,3 @@ bash scripts/benchmark-runtime.sh hooks
 ## Submit a pull request
 
 Keep each pull request independently buildable and link its issue. Explain the behavior changed, the relevant validation, and any runtime behavior you have not verified. For ABI changes, distinguish compiler-probe results, Simulator tests, and physical-device execution.
-
-## Publish a release
-
-Releases use Git tags and GitHub source archives, without uploaded binary assets. The approved tag is created before the [Release workflow](.github/workflows/release.yml) validates the commit with CI and publishes its draft. Failed or cancelled validation leaves the tag available and the draft unpublished.
-
-### Start an approved release
-
-Review the version, title, notes, full target SHA, and automatic publication plan before running the command. You need Python 3, Git, and an authenticated GitHub CLI with permission to create releases and dispatch workflows. The Release workflow must already exist on `main`.
-
-```sh
-python3 scripts/release.py start v0.1.0 \
-  --repo lynnswap/ABIBridge \
-  --target FULL_40_CHARACTER_COMMIT_SHA \
-  --notes-file /path/to/release-notes.md
-```
-
-Replace the example values with the approved ones. The title defaults to the version; use `--title` to change it or `--prerelease` for a prerelease.
-
-The command creates or reuses a matching draft and tag, then dispatches validation from `main`. The tag makes the approved version available to package consumers immediately. It reports the draft URL, tag, and dispatch acceptance without waiting for publication. Saving a draft in the GitHub UI does not create a tag or start the workflow.
-
-### While validation runs
-
-Leave the draft, assets, and tag unchanged. Before publication, the workflow rechecks the approved metadata and requires the tag to resolve to the tested SHA. It does not create or move tags. Only the publish job receives publication credentials; it runs the release script from the workflow's `main` commit. Stable releases use GitHub's legacy latest-release selection; prereleases are not marked latest.
-
-### Recover from a failure
-
-| Situation | Next step |
-| --- | --- |
-| Tag creation failed | Update the caller's GitHub CLI credentials or address the tag rule failure, then repeat the same start command. A matching draft is reused. |
-| Dispatch failed or its response is uncertain | Check Actions before repeating the command; GitHub may have accepted it. A repeat reuses a matching draft. |
-| Validation failed | Address the failure and use GitHub's re-run controls. A different target SHA needs approval again. |
-| Publication failed | Rerun the failed publish job with the same approved SHA; it resumes without moving the tag. |
-| Draft content changed | Review the new content and start a matching command. Older runs will not publish it. |
-| Publication already succeeded | A retry is a no-op. |
-
-Tag creation uses the caller's authenticated GitHub CLI credentials. For historical commits whose workflow files differ from current branch tips, these credentials need **Contents: write** and **Workflows: write**, or the classic `repo` and `workflow` scopes. Update those credentials and repeat the same start command if GitHub rejects tag creation. Repository tag rules still apply. The publish job uses `GITHUB_TOKEN` or the configured `RELEASE_TOKEN` to publish the existing draft. See [GitHub's reference-creation permissions](https://docs.github.com/en/rest/git/refs#create-a-reference).

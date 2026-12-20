@@ -234,7 +234,7 @@ let callback = try NativeSwiftClosure<nonisolated(nonsending) @Sendable (Int64) 
 let result = try unsafe await callback.unsafeInvoke(35)
 ```
 
-Give the async closure an explicit function type before passing it to the initializer, as in the example above, or pass a function reference. With `NonisolatedNonsendingByDefault` enabled, Swift 6.4 can crash while compiling an inline closure that captures an error. See the [compiler reproduction](https://github.com/lynnswap/ABIBridge/issues/285#issuecomment-5952463646).
+Give the async closure an explicit function type before passing it to the initializer, as in the example above, or pass a function reference. With `NonisolatedNonsendingByDefault` enabled, Swift 6.4 can crash while compiling an inline closure that captures an error. See the [compiler reproduction](https://github.com/lynns-lab/ABIBridge/issues/285#issuecomment-5952463646).
 
 A caller-isolated signature carries the native caller's hidden isolation argument. A concurrent signature enters the generic executor before running its body; the body can perform its own actor hops. Both preserve the original Task, including task-local values, cooperative cancellation, and executor preferences. Calling `unsafeInvoke` restores the Swift caller's executor after native completion.
 
@@ -273,12 +273,10 @@ Each encoded argument owns a context reference through the native call. A later 
 
 A native caller must use the declared Swift ABI. Invalid function pointers, incompatible argument types, and violated isolation or ownership contracts are unsafe-call errors and can corrupt memory. Only a declared throwing callback can return a native Swift error. Foreign exceptions are outside both callback contracts.
 
-## ABI and verification
+## Closure representation
 
 A thick closure has a function pointer and a Swift capture context. The context can use closure-capture metadata rather than ordinary class metadata. The bridge uses the Swift runtime's context retain/release operations and preserves arm64e's type-dependent function-pointer authentication.
 
 Those two words are not interchangeable across every Swift representation. A concrete callback and a function value passed through generic storage can require different argument/result lowering and authentication discriminators. The bridge creates a concrete entry for the supported signature; it does not copy an ordinary generic function value into a native callback parameter.
-
-Compiler fixtures compare both reabstraction directions and native results. Runtime checks separately cover capture lifetime, escaping storage, returned contexts, stack arguments, managed results, and failure cleanup. The [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md) records device execution and compiler-only coverage.
 
 See <doc:SwiftFunctionInvocation>, <doc:SwiftMemberInvocation>, and <doc:ManagedSwiftValues> for the surrounding call and storage contracts.

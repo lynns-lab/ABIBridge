@@ -83,5 +83,3 @@ A callback that writes back a converted closure or tuple uses `throws(any Error)
 An inout buffer stores its host value using that value's Swift representation. Creating the buffer does not prepare a native call. Preparation selects direct access or the closure/runtime-value conversion required by the declaration. A generic parameter bound to a bridge wrapper, including a tuple of wrappers, uses those wrappers as ordinary Swift data. Their conversion to other native types is not applied. Borrowing and consuming follow the same declaration contract; see <doc:GenericSwiftValues> and <doc:ExplicitSwiftValues>.
 
 Ownership wrappers describe callable parameters. Use ordinary value or closure representations for results. Managed hooks have their own argument contract in <doc:HookArguments>. Runtime-only values, including standalone noncopyable payloads, use the ownership rules in <doc:BorrowedSwiftValues> and <doc:SwiftOpaqueResults>.
-
-Compiler fixtures check guaranteed, owned, and inout conventions across the supported architectures. Runtime tests separately cover copy ownership, writeback, failure cleanup, and suspension/cancellation; see <doc:Architectures>.

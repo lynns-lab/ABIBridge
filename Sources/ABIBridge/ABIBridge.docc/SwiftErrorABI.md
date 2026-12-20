@@ -45,10 +45,8 @@ An indirectly returned ordinary result, a formally indirect or large error, or a
 
 These conventions follow Swift's [combined result/error lowering](https://github.com/swiftlang/swift/blob/swift-6.3-RELEASE/lib/IRGen/GenCall.cpp) and Clang's [Swift error-return classification](https://github.com/swiftlang/llvm-project/blob/swift-6.3-RELEASE/clang/lib/CodeGen/ABIInfo.cpp).
 
-## Boundaries and verification
+## Error boundaries
 
 Async functions use <doc:SwiftAsyncABI>, and throwing closures use <doc:SwiftClosureValues>. Managed hooks return errors through the target's native channel when it can represent them, with recovery for other failures; see <doc:SwiftFunctionHooks>. Compiled replacements require an exact ABI match, including error effects.
 
 Objective-C and C++ exceptions are outside this Swift error channel. Incorrect ABI descriptions can corrupt memory and cannot be recovered as bridge errors.
-
-Separate provider and adapter fixtures check boxed and concrete errors, indirect outputs, initializers, and receiver writeback. Runtime checks passed on macOS arm64 in Debug, Release, and Address Sanitizer, and on an arm64e iPhone. Cross-architecture compiler probes are separate evidence; see the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md).

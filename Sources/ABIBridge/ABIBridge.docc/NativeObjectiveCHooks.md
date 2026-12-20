@@ -106,4 +106,4 @@ Coordinated installation uses `objc_hook_request::method/initializer` and `insta
 
 Callbacks run synchronously on the incoming thread. `requires_main_thread` reports a background entry and bypasses user callbacks before argument access; it does not dispatch work or establish arbitrary Swift actor isolation. C++ callback exceptions are converted to reported failures within the wrapper. Failure callbacks must be `noexcept` when called as stored lvalues. Raw C callbacks, Objective-C exceptions, and exceptions from native implementations must not unwind across the call boundary.
 
-Match the declaration's ownership, object classes, block/function-pointer signatures, and pointee lifetimes. Runtime encodings cannot establish these parts of the unsafe contract. See <doc:Architectures> for execution evidence.
+Match the declaration's ownership, object classes, block/function-pointer signatures, and pointee lifetimes. Runtime encodings cannot establish these parts of the unsafe contract. See <doc:Architectures> for calling conventions and pointer authentication requirements.

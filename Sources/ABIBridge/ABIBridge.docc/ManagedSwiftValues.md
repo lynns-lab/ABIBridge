@@ -100,8 +100,4 @@ A runtime metatype supplies storage dimensions and value operations. The adapter
 
 The two-pointer adapter above is synchronous and nonthrowing. It initializes its output exactly once if entered. An adapter that can fail needs an explicit C-compatible success/error contract before the caller can decide whether to destroy the output. Thread and actor requirements remain those of the target declaration and value operations; storing a value does not make it Sendable.
 
-## Verification
-
-Managed-value fixtures compare compiler calls with C adapter calls for a reference-bearing frozen struct, `Int64?`, and an imported resilient struct. They check copy/move ownership and failure cleanup on macOS arm64 in Debug and Release. Cross-architecture compiler probes check generated conventions separately from runtime execution; see <doc:Architectures>.
-
 See <doc:SwiftFunctionInvocation> for direct-call support, <doc:NativeValueAdapters> for the underlying storage API, and <doc:GenericSwiftValues> for metatype substitutions and existing protocol conformances.

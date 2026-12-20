@@ -56,6 +56,4 @@ if (result.status == ABIMemoryReadComplete) {
 
 The C destination must be writable for the requested extent and must not overlap the source. Only its returned prefix is defined after an incomplete read. The caller retains source owners through the synchronous operation.
 
-## Validation scope
-
-Guarded-page, unaligned-read, overflow, empty-range, and lifetime tests run on macOS. Device fixtures also cover copied reads in tagged allocations; see <doc:Architectures> for their configuration and limits.
+See <doc:Architectures> for the limits of pointer authentication and memory tagging on devices.
