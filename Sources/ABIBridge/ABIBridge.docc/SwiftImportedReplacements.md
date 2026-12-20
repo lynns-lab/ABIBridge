@@ -52,8 +52,8 @@ Restoration compares the current representation before writing, leaving another 
 
 Published replacement and predecessor images remain pinned for process lifetime, including after restoration, so saved pointers remain callable. For code outside loader images, supply `retaining` or maintain its lifetime yourself. Supplied owners also become process-lived. The caller still manages mutable state accessed by those implementations.
 
-## Verification and dispatch limits
+## Dispatch limits
 
-Separately compiled fixtures check scalar, String, indirect-result, and value-member calls. Protected normal imports can reject mutation; writable controls separately check replacement and restoration. Device configurations are recorded in the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md). Signatures retain the invocation API's representation limits.
+Protected imports can reject replacement. Signatures retain the invocation API's representation limits.
 
 Captured compiler-instrumented `dynamic` entries may still consult Swift's dynamic-replacement machinery. Capturing their pointer does not bypass that instrumentation.

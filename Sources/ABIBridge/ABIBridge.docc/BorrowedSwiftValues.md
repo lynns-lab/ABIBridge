@@ -60,8 +60,4 @@ An ordinary view is read-only. A native `inout` callback input grants exclusive 
 
 An owned value supports mutating and consuming members, including async methods. Access lasts through native completion. Mutation remains in its storage even if the method throws. Consumption marks all aliases consumed once native code takes the payload; a failure before entry leaves it owned. Conflicting access through another alias throws `NativeSwiftValueError.valueInUse`. See <doc:SwiftOpaqueResults> for owned-value transfers and <doc:SwiftArgumentConventions> for inout buffers.
 
-## Verification
-
-Tests use a separately compiled resilient provider to check member results, borrow expiry, thread checks, and reference release on macOS arm64 in Debug and Release. An external consumer imports only ABIBridge and uses the runtime value after the original lookup and loader reference end. Swift's runtime may also keep provider images loaded independently.
-
-Device callback/member checks and cross-architecture compiler probes are recorded in the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md). For the earlier borrowing-closure API, see <doc:SwiftAPIMigration>.
+For the earlier borrowing-closure API, see <doc:SwiftAPIMigration>.

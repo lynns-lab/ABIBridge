@@ -149,8 +149,6 @@ Concrete positions follow the wrapper rule of <doc:SwiftFunctionInvocation#Use-a
 
 Use ownership wrappers to match the parameter convention. Inout writeback and cleanup also run on native error paths; see <doc:SwiftArgumentConventions>.
 
-## Value boundaries and verification
+## Value boundaries
 
 Generic metadata establishes identity and storage operations. A concrete nominal value still needs its native call representation; see <doc:ExplicitSwiftValues> and <doc:ManagedSwiftValues>. Generic import and metadata-dispatch hooks use the same bound declarations in <doc:SwiftFunctionHooks> and <doc:SwiftMethodHooks>. Migration steps are in <doc:SwiftAPIMigration>.
-
-Runtime tests compare bindings with separately compiled implementations, including constraints, packs, ownership, callbacks, async calls, and typed errors. An external consumer calls the public API without importing the provider. Device execution and cross-architecture compiler probes are recorded separately in the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md#generic-declaration-bindings).

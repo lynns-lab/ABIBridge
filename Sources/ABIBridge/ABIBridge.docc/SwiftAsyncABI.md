@@ -53,7 +53,3 @@ A `nonisolated(nonsending)` declaration accepts a hidden caller-isolation payloa
 Enabling NonisolatedNonsendingByDefault changes a default nonisolated async declaration to caller-isolated behavior without changing its source symbol name. Therefore, symbol lookup alone cannot identify the complete ABI. Explicit `@concurrent` and `nonisolated(nonsending)` annotations keep the fixtures' contracts independent of the package's feature flags. See [SE-0461](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0461-async-function-isolation.md).
 
 The caller must satisfy any actor requirement left to it by the declaration. Selecting the physical convention does not establish that requirement.
-
-## Verification
-
-Independent provider and adapter tests compare ordinary Swift async calls with the bridge. They cover suspension lifetime, cancellation, task-local values, isolation, register/stack arguments, and direct/indirect success and error outputs. Runtime checks passed on macOS arm64 and an arm64e iPhone. Compiler probes check descriptors and context authentication separately. See the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md) for recorded configurations.

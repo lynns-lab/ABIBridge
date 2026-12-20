@@ -63,7 +63,7 @@ Authentication follows the formal Swift signature. Opaque containers are formall
 
 Existential conversion uses existing metadata and conformances for simple and extended existentials. To create a class-bound protocol implementation backed by host callbacks, use the factory in <doc:SwiftProtocolValues>, which registers its own native conformance and witness entries. Ordinary protocol metatypes such as `(any P).Type` keep the protocol type's identity, while existential metatypes preserve runtime type and witness components. Noncopyable containers require their own ownership contract. Opaque `some P` results follow <doc:SwiftOpaqueResults>.
 
-Swift compiler/runtime discrepancies can make native container storage disagree with value witnesses. Preparation rejects such layouts before invocation. Use a compiled adapter for these combinations; [issue #302](https://github.com/lynnswap/ABIBridge/issues/302) records the discrepancies and workarounds:
+Swift compiler/runtime discrepancies can make native container storage disagree with value witnesses. Preparation rejects such layouts before invocation. Use a compiled adapter for these combinations; [issue #302](https://github.com/lynns-lab/ABIBridge/issues/302) records the discrepancies and workarounds:
 
 - `any Error & AnyObject` has inconsistent generic and native object/witness storage in Swift 6.3.
 - A class composition of two unrelated protocols binding `Element` to the same type uses three native words, while runtime witnesses report two.

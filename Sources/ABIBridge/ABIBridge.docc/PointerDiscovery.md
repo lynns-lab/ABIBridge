@@ -144,6 +144,4 @@ Candidate copies retain `source_region` and its optional `std::shared_ptr<void>`
 
 C callers initialize `ABIPointerSearchOptions` with `ABIDefaultPointerSearchOptions()`, fill in the region and address point, then call `ABICopyPointerSearch`. Results own copied evidence and must be released with `ABIReleasePointerSearchResult`. C callers keep their own region and pointee owners alive.
 
-## Validation scope
-
-Synthetic tests cover layouts, hint reuse, ambiguity, unreadable memory, and ownership, then pass discovered receivers to invocation APIs. macOS arm64 tests compare PAC-bearing data, including altered signatures. Device fixtures cover bounded discovery in tagged allocations; see <doc:Architectures> for authenticated-call evidence and its limits.
+See <doc:Architectures> for the limits of pointer authentication and memory tagging on devices.

@@ -130,7 +130,3 @@ Preparation failures publish nothing. A failed virtual installation throws `Nati
 Instance members require initialized instances, and every member requires a known Swift calling convention. Initializers, deinitializers, yielding accessors and unestablished class metadata layouts require separate support. Async function signatures select the async descriptor convention. Property getter names and ordinary getter descriptors do not encode throwing effects; supply the getter's source contract, including `declaredAs:` when generic metadata needs it.
 
 Typed receiver reads require a class compatible with the selected method. Generic bindings, runtime values, nested callbacks, and argument ownership follow <doc:SwiftFunctionHooks>, including transfers of noncopyable inputs/results through `proceed` and publication. For separately compiled replacements, use <doc:SwiftVirtualReplacements> or <doc:SwiftImportedReplacements>.
-
-## Verification
-
-Class and value-receiver fixtures check dispatch scope, receiver identity, ownership, mutation, isolation, error recovery, and invalidation. They establish the supplied layouts rather than arbitrary foreign representations. Device results and compiler-only coverage are recorded in the [architecture validation guide](https://github.com/lynnswap/ABIBridge/blob/main/Tests/ArchitectureValidation/README.md).

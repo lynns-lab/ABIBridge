@@ -240,7 +240,3 @@ Each explicit image scope is acquired before cache lookup, so loading policies a
 Swift key-path requests share descriptor preparation and return a fresh owned value each time. Object binding also remains a separate operation, so shared results do not retain a bound receiver. Concurrent misses can prepare independently and still join the required index scans and native call-interface work. Keeping a returned handle allows direct invocation without another lookup.
 
 Each image load has a process-local generation, so a later image at the same address cannot inherit the previous generation's identity. The native catalog registers process-lifetime dyld observers and pins the image containing their callback code. Executables and dyld shared-cache images already have process lifetime, so their leases do not reopen a filesystem path. Other image leases acquire loader references without loading missing code.
-
-## Validation boundary
-
-The test suite resolves C++ functions, data, and vtables from temporary native libraries, resolves a Swift declaration, checks ambiguous and missing lookups, and verifies that retained handles survive release of the original loader handle. It also checks unload/reload generations. Generic platform builds verify compilation; they do not establish runtime behavior on every supported device.
