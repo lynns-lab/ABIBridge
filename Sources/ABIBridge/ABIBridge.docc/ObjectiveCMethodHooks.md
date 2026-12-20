@@ -95,6 +95,6 @@ See <doc:NativeObjectiveCHooks> for C, C++, and Objective-C++ registration on th
 
 ## Invocation cost
 
-Registration prepares signatures and argument codecs. Calls reuse them without symbol or image searches. Even an empty dispatcher pays for a call boundary and snapshot; each active callback adds conversion and a continuation frame. Object filtering uses the same class-wide dispatcher. See <doc:Architectures> for execution evidence.
+Registration prepares signatures and argument codecs. Calls reuse them without symbol or image searches. Even an empty dispatcher pays for a call boundary and snapshot; each active callback adds conversion and a continuation frame. Object filtering uses the same class-wide dispatcher. See <doc:Architectures> for calling conventions and pointer authentication requirements.
 
 Use the same `.objc(.method(...))` request for resolution, direct hooks, and coordinated hooks. Hook requests require a fixed nonthrowing signature containing all explicit native parameters; outgoing variadic and `NSError **` adaptations are not hook signatures. Hook preparation stays on the caller's thread so receiver and lifetime owners remain on their existing executor.
