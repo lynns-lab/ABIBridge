@@ -88,7 +88,7 @@ template<class T> T virtual_read(ABIVirtualInvocation *call,size_t index) {
 template<class Signature> struct virtual_installer;
 template<class R,class... A> struct virtual_installer<R(A...)> {
     template<class Body,class OnFailure> static virtual_hook_handle install(
-        ABIVirtualEntryInfo entry,std::shared_ptr<const void> owner,Body body,OnFailure failure) {
+        ABIVirtualEntryInfo entry,std::shared_ptr<const void> owner,const void *receiver,Body body,OnFailure failure) {
         static_assert(std::is_nothrow_invocable_v<std::decay_t<OnFailure>&,const resolution_error&>,"Failure handlers must be noexcept.");
         auto result=callback_type<R>();
         std::array<std::shared_ptr<ABIValueType>,sizeof...(A)> types{callback_type<A>()...};
@@ -118,7 +118,7 @@ template<class R,class... A> struct virtual_installer<R(A...)> {
         auto state=std::make_unique<State>(std::move(body),std::move(failure));
         auto storage=owner.use_count() ? std::make_unique<std::shared_ptr<const void>>(std::move(owner)) : nullptr;
         auto releaseStorage=storage ? +[](void *p) { delete static_cast<std::shared_ptr<const void>*>(p); } : nullptr;
-        auto *handle=ABIInstallSharedVirtualHook(entry,storage.release(),releaseStorage,
+        auto *handle=ABIInstallVirtualHook(entry,receiver,storage.release(),releaseStorage,
             result.get(),parameters.data(),parameters.size(),state.release(),State::invoke,
             [](void *context,const ABIResolutionFailure *error) {
                 static_cast<State*>(context)->failure(resolution_error(ABIResolutionFailureGetCode(error),ABIResolutionFailureGetMessage(error)));
@@ -145,7 +145,13 @@ public:
     /// The callback describes explicit C-compatible arguments only. It runs on the incoming thread and affects every object dispatching through this shared entry. Table/code keepalives remain process-lived after publication.
     template<class Signature,class Body,class OnFailure>
     virtual_hook_handle hook_shared_calls(Body body,OnFailure onFailure) const {
-        return detail::virtual_installer<Signature>::install(info_,owner_,std::move(body),std::move(onFailure));
+        return detail::virtual_installer<Signature>::install(info_,owner_,nullptr,std::move(body),std::move(onFailure));
+    }
+    /// Keep this exact base subobject alive until the last in-flight callback retires.
+    template<class Signature,class T,class Body,class OnFailure>
+    virtual_hook_handle hook_calls_on(T& receiver,Body body,OnFailure onFailure) const {
+        static_assert(std::is_polymorphic_v<T>,"Pass the incoming polymorphic subobject by reference.");
+        return detail::virtual_installer<Signature>::install(info_,owner_,std::addressof(receiver),std::move(body),std::move(onFailure));
     }
 private:
     friend class virtual_table;
@@ -160,6 +166,13 @@ class virtual_table {
 public:
     virtual_table(const void *addressPoint,size_t count,std::shared_ptr<const void> owner={})
         :address_(addressPoint),count_(count),owner_(std::move(owner)) {}
+    /// Retains the symbol image. Supply the byte offset and actual bounds of an absolute subtable.
+    static virtual_table from_symbol(const resolved_symbol& symbol,size_t byteOffset,size_t count) {
+        ABIResolutionFailure *error=nullptr;
+        auto *point=ABIVirtualTableAddressPoint(symbol.native_handle(),byteOffset,count,&error);
+        detail::callback_require(point!=nullptr,error);
+        return virtual_table(point,count,std::make_shared<resolved_symbol>(symbol));
+    }
     /// Lets Clang authenticate the vptr for this exact static base-subobject type. The caller supplies the accessible absolute entry count and a live object.
     template<class T> static virtual_table from(T& object,size_t count,std::shared_ptr<const void> owner={}) {
         static_assert(std::is_polymorphic_v<T>,"Use a live polymorphic subobject.");
@@ -174,6 +187,15 @@ public:
         virtual_entry result(ABIVirtualEntryGetInfo(selected.get()),owner_);
         result.selected_=std::move(selected);
         return result;
+    }
+    /// Matches a resolved function or thunk with its target slot schema, including in shared-cache images.
+    virtual_entry entry(const resolved_symbol& implementation,int32_t key,uintptr_t discriminator=0,bool addressDiversity=false) const {
+        ABIResolutionFailure *error=nullptr;
+        ABIVirtualEntryInfo info{};
+        const bool matched=ABIFindVirtualEntry(address_,count_,implementation.native_handle(),key,discriminator,addressDiversity,&info,&error);
+        detail::callback_require(matched,error);
+        using Owners=std::pair<resolved_symbol,std::shared_ptr<const void>>;
+        return virtual_entry(info,std::make_shared<Owners>(implementation,owner_));
     }
     /// Uses an explicit native adapter's slot and authentication schema.
     virtual_entry entry(size_t index,int32_t key,uintptr_t discriminator=0,bool addressDiversity=false) const {

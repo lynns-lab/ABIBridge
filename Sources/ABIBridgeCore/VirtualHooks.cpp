@@ -23,6 +23,14 @@ ABIVirtualHook *ABIInstallSharedVirtualHook(ABIVirtualEntryInfo entry,
     void *storageContext, ABIVirtualContextRelease releaseStorage,
     const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
     void *context, ABIVirtualCallback callback, ABIVirtualFailureHandler failure, ABIVirtualContextRelease release) {
+    return ABIInstallVirtualHook(entry,nullptr,storageContext,releaseStorage,
+        result,parameters,count,context,callback,failure,release);
+}
+
+ABIVirtualHook *ABIInstallVirtualHook(ABIVirtualEntryInfo entry, const void *receiverFilter,
+    void *storageContext, ABIVirtualContextRelease releaseStorage,
+    const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
+    void *context, ABIVirtualCallback callback, ABIVirtualFailureHandler failure, ABIVirtualContextRelease release) {
     if (!release) return nullptr;
     abibridge::TransferredContext storage{storageContext,releaseStorage};
     // Create directly: a temporary Callback would release context on destruction.
@@ -35,7 +43,7 @@ ABIVirtualHook *ABIInstallSharedVirtualHook(ABIVirtualEntryInfo entry,
     if (count) all.insert(all.end(),parameters,parameters+count);
     const ABIManagedVirtualEntry selected{entry.addressPoint,entry.entryCount,entry.index,entry.key,entry.discriminator,entry.addressDiversity};
     storage.relinquish();
-    return reinterpret_cast<ABIVirtualHook*>(ABICreateManagedVirtualHook(selected,storageContext,releaseStorage,
+    return reinterpret_cast<ABIVirtualHook*>(abibridge::createManagedVirtualHook(selected,receiverFilter,storageContext,releaseStorage,
         result,all.data(),all.size(),state.release(),callback ? +[](void *context,ABIImportedInvocation *call,ABIResolutionFailure **error) {
             auto& state=*static_cast<Callback*>(context);
             return state.invoke(state.context,reinterpret_cast<ABIVirtualInvocation*>(call),error);

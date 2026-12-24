@@ -113,6 +113,42 @@ An absolute table's address point starts at its first function slot, excluding R
 
 Lookup captures the selected function pointer and retains its implementation image when loader metadata is available. It also retains the supplied table owner, including any generated-code owner. Later table changes do not modify an existing handle. Resolving the same saved request again captures the current slot; it does not reuse the earlier target.
 
+## Start from a vtable symbol
+
+If you know the subtable layout, you can open a table directly from its symbol. Supply the byte offset of the first function slot and the number of accessible slots. A simple primary table often has two header words. Virtual bases and secondary tables can change that layout.
+
+```swift
+let runtime = ABIRuntime.shared
+let symbol = try runtime.resolveAndWait(
+    .cxx(.symbol(vtableFor: "Example::Derived")),
+    in: .framework(named: "Renderer")
+)
+let table = try unsafe NativeVTable(
+    symbol: symbol,
+    addressPointOffset: layout.byteOffset,
+    entryCount: layout.entryCount
+)
+```
+
+The table retains the symbol's image. The initializer checks the bounds of the containing section. The caller must ensure the range contains only the intended absolute function slots.
+
+## Match a resolved implementation
+
+In a dyld shared cache, the original fixups may be unavailable. If you have the implementation symbol and the slot's authentication schema, match the implementation directly.
+
+```swift
+let function = try runtime.resolveAndWait(
+    .cxx(.symbol("Example::Derived::current() const")),
+    in: .image(symbol.image)
+)
+let entry = try unsafe table.entry(
+    matching: function,
+    authentication: layout.currentAuthentication
+)
+```
+
+Use the exact adjustment thunk if the slot contains one. The lookup compares the expected function pointer encoding at each slot and requires a unique match. It throws `declarationNotFound` for a missing match and `ambiguousDeclaration` for repeated matches. A dispatcher installed by ABIBridge matches its captured predecessor, including after invalidation. Other replacements change the live target. Coordinate external writes throughout selection and registration.
+
 ## Select by implementation name
 
 When the table's image has recoverable original chained fixups and symbols, select an entry using its implementation declaration:

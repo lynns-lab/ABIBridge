@@ -127,6 +127,13 @@ uintptr_t ABICXXSecondaryVTableDiscriminator() {
     return 0;
 #endif
 }
+uintptr_t ABICXXExceptionWhatDiscriminator() {
+#if __has_feature(ptrauth_calls)
+    return ptrauth_string_discriminator("_ZNKSt9exception4whatEv");
+#else
+    return 0;
+#endif
+}
 uintptr_t ABICXXBaseSlotDiscriminator() {
 #if __has_feature(ptrauth_calls)
     return ptrauth_string_discriminator("_ZNK13ABICXXFixture4Base5valueEv");

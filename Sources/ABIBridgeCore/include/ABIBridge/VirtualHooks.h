@@ -25,6 +25,15 @@ ABIVirtualHook *ABIInstallSharedVirtualHook(ABIVirtualEntryInfo entry,
     const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
     void *context, ABIVirtualCallback callback, ABIVirtualFailureHandler onFailure,
     ABIVirtualContextRelease releaseContext);
+/// Uses the same signature, lifetime, and failure rules as ABIInstallSharedVirtualHook.
+/// A nonnull receiver limits this callback to that exact incoming base subobject.
+/// Keep the borrowed object alive through the last in-flight callback. A null receiver
+/// selects every call through the slot.
+ABIVirtualHook *ABIInstallVirtualHook(ABIVirtualEntryInfo entry, const void *receiver,
+    void *storageContext, ABIVirtualContextRelease releaseStorage,
+    const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
+    void *context, ABIVirtualCallback callback, ABIVirtualFailureHandler onFailure,
+    ABIVirtualContextRelease releaseContext);
 ABIVirtualHook *ABIRetainVirtualHook(ABIVirtualHook *hook);
 /// Idempotently removes this callback from future snapshots, without waiting, restoring the pointer, or overwriting an external writer's replacement.
 void ABIInvalidateVirtualHook(ABIVirtualHook *hook);

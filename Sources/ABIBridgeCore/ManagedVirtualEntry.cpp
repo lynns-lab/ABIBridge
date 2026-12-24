@@ -16,6 +16,15 @@ ABIImportedHook *ABICreateManagedVirtualHook(ABIManagedVirtualEntry entry,
     const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
     void *context, ABIImportedCallback callback, ABIImportedFailureHandler failure,
     ABIImportedContextRelease release) {
+    return abibridge::createManagedVirtualHook(entry,nullptr,storageContext,releaseStorage,
+        result,parameters,count,context,callback,failure,release);
+}
+
+ABIImportedHook *abibridge::createManagedVirtualHook(ABIManagedVirtualEntry entry, const void *receiverFilter,
+    void *storageContext, ABIImportedContextRelease releaseStorage,
+    const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
+    void *context, ABIImportedCallback callback, ABIImportedFailureHandler failure,
+    ABIImportedContextRelease release) {
     if (!release) return nullptr;
     abibridge::TransferredContext storageOwner{storageContext,releaseStorage}, callbackOwner{context,release};
     auto reject = [](int32_t code, const char *message) {
@@ -41,5 +50,5 @@ ABIImportedHook *ABICreateManagedVirtualHook(ABIManagedVirtualEntry entry,
     slots.push_back({{reinterpret_cast<uintptr_t>(slot),generation,entry.key,entry.discriminator,entry.addressDiversity},
         std::move(owner),releaseStorage!=nullptr});
     callbackOwner.relinquish();
-    return abibridge::createManagedFunctionHook(std::move(slots),result,parameters,count,context,callback,failure,release);
+    return abibridge::createManagedFunctionHook(std::move(slots),result,parameters,count,context,callback,failure,release,receiverFilter);
 }

@@ -1,6 +1,57 @@
 import ABIBridgeCore
 
 extension NativeVTable {
+    /// Opens an absolute C++ vtable from a resolved data or vtable symbol and retains its image.
+    ///
+    /// Supply the byte offset of the first function slot from the symbol and the number of
+    /// accessible slots in that subtable. The common Itanium primary table starts after
+    /// two pointer-sized header words. Virtual bases and secondary tables can change that offset.
+    /// The caller establishes the layout and readable extent of this table. Section bounds
+    /// alone cannot distinguish adjacent tables.
+    /// - Throws: An invalid count, a function symbol, or a range outside the containing section.
+    @unsafe public convenience init(
+        symbol: ResolvedSymbol,
+        addressPointOffset: Int,
+        entryCount: Int
+    ) throws {
+        let address = try unsafe symbol.virtualTableAddressPoint(
+            byteOffset: addressPointOffset,
+            entryCount: entryCount
+        )
+        try unsafe self.init(borrowing: address, entryCount: entryCount, retaining: symbol.image)
+    }
+
+    /// Selects the unique absolute slot pointing to a resolved implementation or adjustment thunk.
+    ///
+    /// Use this for images such as the dyld shared cache whose original fixups are unavailable.
+    /// The caller supplies the target slot's authentication schema and keeps the table readable.
+    /// Matching compares the expected encoding at each slot, without invoking or authenticating
+    /// unrelated entries. ABIBridge dispatchers match their captured predecessor. Coordinate
+    /// external writers during lookup and installation. The entry retains the implementation image.
+    /// - Throws: An invalid implementation, no matching slot, or multiple matching slots.
+    @unsafe public func entry(
+        matching implementation: ResolvedSymbol,
+        authentication: NativePointerAuthentication
+    ) throws -> Entry {
+        let index = try unsafe storage.withUnsafeBytes { bytes in
+            try implementation.virtualEntryIndex(
+                addressPoint: bytes.baseAddress!,
+                entryCount: entryCount,
+                key: authentication.keyCode,
+                discriminator: authentication.discriminator,
+                addressDiversity: authentication.addressDiversity
+            )
+        }
+        return Entry(
+            index: index,
+            authentication: authentication,
+            symbolName: implementation.linkageName,
+            declaration: implementation.declaration,
+            table: self,
+            image: implementation.image
+        )
+    }
+
     /// One selected absolute entry, retaining its bounded table and metadata image. This describes a slot; capturing a callable reads its current contents.
     public struct Entry {
         /// The zero-based function-slot index from this table's address point.

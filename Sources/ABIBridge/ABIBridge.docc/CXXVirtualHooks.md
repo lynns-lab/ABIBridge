@@ -31,6 +31,22 @@ let entry = try unsafe table.entry(
 
 The adapter must establish the actual slot and schema. Direct interception of relative tables is unsupported. An adapter can be used here only when the calls of interest dispatch through its absolute entry. A method declaration alone does not establish a callable signature or reconstruct class layout.
 
+## Intercept one receiver
+
+You can select an entry by name, by a resolved implementation in a symbol-backed table (see <doc:CXXObjectInvocation>), or by index. Pass the ``NativeCXXObject`` for the base subobject that receives the call.
+
+```swift
+let hook = try unsafe entry.hookCalls(
+    on: renderer,
+    as: ((Int32) -> Int32).self,
+    onFailure: { error in print(error) }
+) { call, value in
+    try call.proceed(value) + 10
+}
+```
+
+The shared dispatcher compares the incoming `this` pointer with the object's storage address. Other receivers continue through the remaining registrations with their arguments unchanged. The registration keeps the receiver storage alive until the last active callback retires. Keep borrowed objects alive through that interval and allow final release on the retiring thread. The table and its owners have a separate process lifetime.
+
 ## Edit argument objects
 
 A pointer argument or pointer-backed `ABIBridgeValue` adapter refers to the original native object. Its writable properties can be changed before continuing, and the native result or resulting state can be processed afterward. For an adapter named `RequestView` that describes a live C++ request pointer:
@@ -100,11 +116,15 @@ auto hook = entry.hook_shared_calls<int(int)>(
 
 For an explicit adapter, construct `virtual_entry` with an `ABIVirtualEntryInfo` and an optional `std::shared_ptr<const void>` storage/code owner. A named entry retains its metadata image. Copies share those owners; copies of `virtual_hook_handle` share registration. `virtual_hook_installation_error` exposes the owned failure through `cause()` and preserves the invalidated `registration()` with its copied effects. `registration().slot()` is empty before a slot was selected; a selected slot reports `virtual_hook_status` and the original mutation/rollback records.
 
+You can also open a table with `virtual_table::from_symbol(symbol, byteOffset, count)` and select a slot with `table.entry(implementation, key, discriminator, addressDiversity)`. Both symbols are `resolved_symbol` values. To intercept one receiver, use `entry.hook_calls_on<int(int)>(baseSubobject, body, onFailure)`. The caller keeps the referenced subobject alive through the last in-flight call.
+
 The same C++ interface works in Objective-C++. ARC captures in a callback live until that callback's final active snapshot ends. They do not make a UI object safe to access from an arbitrary incoming thread. Failure handlers must be `noexcept`.
 
 C++ callbacks share the `callback_value_type<T>::make()` codec customization with imported hooks. Specializations return an owned `ABIValueType` for a naturally laid-out, trivially copyable C aggregate; size and alignment must match `T`.
 
 ## Use C
+
+`ABIVirtualTableAddressPoint` borrows the table from a resolved symbol. `ABIFindVirtualEntry` matches a resolved function and writes the selected `ABIVirtualEntryInfo`. Keep the symbols alive during selection and installation. Pass the exact base-subobject pointer to `ABIInstallVirtualHook` to filter one registration. Keep that object alive until the callback context is released.
 
 Include `<ABIBridge/VirtualHooks.h>`. Obtain a named selection with `ABICopyVirtualEntry` and copy its `ABIVirtualEntryInfo`, or supply that descriptor from an explicit native adapter. Keep the named selection alive through installation.
 

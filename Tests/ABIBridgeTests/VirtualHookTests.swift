@@ -103,6 +103,56 @@ struct VirtualHookTests {
         }
     }
 
+    @Test func matchesSymbolAcrossReceiverAndSharedRegistrations() throws {
+        let fixture = try Fixture()
+        defer { fixture.library.cleanup() }
+        let type = fixture.name + "::Derived"
+        let scope = ImageSelector.path(fixture.library.libraryURL)
+        let symbol = try fixture.runtime.resolveAndWait(.cxx(.symbol(vtableFor: type)), in: scope)
+        let implementation = try fixture.runtime.resolveAndWait(
+            .cxx(.symbol(type + "::value(int) const")),
+            in: scope
+        )
+        let table = try unsafe NativeVTable(
+            symbol: symbol,
+            addressPointOffset: 2 * MemoryLayout<UnsafeRawPointer>.stride,
+            entryCount: 2
+        )
+        let entry = try unsafe table.entry(matching: implementation, authentication: .unsigned)
+        #expect(entry.index == 0)
+        var instance: NativeCXXObject? = try fixture.object()
+        weak var receiverStorage = instance?.storage
+        let first = try unsafe entry.hookCalls(
+            on: #require(instance),
+            as: ((Int32) -> Int32).self,
+            onFailure: { Issue.record(Comment(rawValue: "\($0)")) }
+        ) { call, x in
+            try call.proceed(x + 1) * 2
+        }
+        defer { first.invalidate() }
+        instance = nil
+        #expect(receiverStorage != nil)
+        #expect(fixture.oracle(0, 2) == 86)
+        #expect(fixture.oracle(1, 2) == 92)
+        let again = try unsafe table.entry(matching: implementation, authentication: .unsigned)
+        let shared = try unsafe again.hookSharedCalls(
+            as: ((Int32) -> Int32).self,
+            onFailure: { Issue.record(Comment(rawValue: "\($0)")) }
+        ) { call, x in
+            try call.proceed(x) + 10
+        }
+        defer { shared.invalidate() }
+        #expect(fixture.oracle(0, 2) == 96)
+        #expect(fixture.oracle(1, 2) == 102)
+        first.invalidate()
+        #expect(receiverStorage == nil)
+        #expect(fixture.oracle(0, 2) == 52)
+        shared.invalidate()
+        #expect(fixture.oracle(0, 2) == 42)
+        let inactive = try unsafe table.entry(matching: implementation, authentication: .unsigned)
+        #expect(inactive.index == 0)
+    }
+
     @Test func sharedOrderInvalidationAndCapturedCalls() async throws {
         let fixture = try Fixture(); defer { fixture.library.cleanup() }
         let entry = try await fixture.entry()

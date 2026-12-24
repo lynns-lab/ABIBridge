@@ -23,13 +23,18 @@ public struct NativeVirtualInvocation<Result, each Argument>: CustomStringConver
     public func proceed(_ values: repeat each Argument) throws -> Result {
         do {
             return try frame.use { pointer in
-                let storage = NativeValueStorage(size: MemoryLayout<UnsafeMutableRawPointer>.size, alignment: MemoryLayout<UnsafeMutableRawPointer>.alignment)
+                let storage = NativeValueStorage(
+                    size: MemoryLayout<UnsafeMutableRawPointer>.size,
+                    alignment: MemoryLayout<UnsafeMutableRawPointer>.alignment
+                )
                 storage.store(receiver)
                 return try callSignature.proceed(pointer, prefix: [storage], repeat each values)
             }
+        } catch FunctionCallbackFrameError.expiredInvocation {
+            throw NativeHookInvocationError.expiredInvocation
+        } catch FunctionCallbackFrameError.wrongThread {
+            throw NativeHookInvocationError.wrongThread
         }
-        catch FunctionCallbackFrameError.expiredInvocation { throw NativeHookInvocationError.expiredInvocation }
-        catch FunctionCallbackFrameError.wrongThread { throw NativeHookInvocationError.wrongThread }
     }
 }
 
@@ -84,28 +89,94 @@ extension NativeVTable.Entry {
     @unsafe public func hookSharedCalls<Result, each Argument>(
         as signature: ((repeat each Argument) -> Result).Type,
         onFailure: @escaping @Sendable (any Error) -> Void,
-        body: @escaping @Sendable (NativeVirtualInvocation<Result, repeat each Argument>, repeat each Argument) throws -> Result
+        body:
+            @escaping @Sendable (
+                NativeVirtualInvocation<Result, repeat each Argument>, repeat each Argument
+            ) throws -> Result
+    ) throws -> NativeVirtualHook {
+        try unsafe install(
+            on: nil,
+            as: signature,
+            onFailure: onFailure,
+            body: body
+        )
+    }
+
+    /// Intercepts calls through this shared slot only for the supplied C++ subobject.
+    ///
+    /// Pass the exact base subobject used as the incoming receiver. Other receivers
+    /// continue through the chain with their original arguments. The callback retains
+    /// the receiver storage through its last in-flight call. Keep borrowed objects alive
+    /// for that interval and allow final release on the thread retiring the callback.
+    /// Table storage and code owners still have the shared hook's process lifetime.
+    ///
+    /// The signature excludes the receiver. The caller establishes the native layout,
+    /// ABI, thread requirements and synchronization with external writers as for
+    /// `hookSharedCalls`. Direct and devirtualized calls bypass the table.
+    /// - Throws: Signature errors or a hook installation error preserving partial effects.
+    @unsafe public func hookCalls<Result, each Argument>(
+        on object: NativeCXXObject,
+        as signature: ((repeat each Argument) -> Result).Type,
+        onFailure: @escaping @Sendable (any Error) -> Void,
+        body:
+            @escaping @Sendable (
+                NativeVirtualInvocation<Result, repeat each Argument>, repeat each Argument
+            ) throws -> Result
+    ) throws -> NativeVirtualHook {
+        try unsafe install(
+            on: object.storage,
+            as: signature,
+            onFailure: onFailure,
+            body: body
+        )
+    }
+
+    @unsafe private func install<Result, each Argument>(
+        on receiverStorage: NativeValue?,
+        as signature: ((repeat each Argument) -> Result).Type,
+        onFailure: @escaping @Sendable (any Error) -> Void,
+        body:
+            @escaping @Sendable (
+                NativeVirtualInvocation<Result, repeat each Argument>, repeat each Argument
+            ) throws -> Result
     ) throws -> NativeVirtualHook {
         let prepared = try FunctionCallbackSignature<Result, repeat each Argument>()
         let declaration = self.declaration
-        let description = hookDescription(declaration: declaration, signature: signature, unnamed: "<virtual entry \(index)>")
+        let description = hookDescription(
+            declaration: declaration,
+            signature: signature,
+            unnamed: "<virtual entry \(index)>"
+        )
         var types: [RuntimeValueType] = []
         for codec in repeat each prepared.arguments { types.append(codec.type) }
-        let box = FunctionCallbackBox(result: prepared.result.type, parameters: types, invoke: { pointer in
-            let frame = FunctionCallbackFrame(pointer); defer { frame.expire() }
-            var error: OpaquePointer?
+        let box = FunctionCallbackBox(
+            result: prepared.result.type,
+            parameters: types,
+            retaining: receiverStorage,
+            invoke: { pointer in
+                let frame = FunctionCallbackFrame(pointer); defer { frame.expire() }
+                var error: OpaquePointer?
                 guard let receiver = ABIVirtualInvocationGetReceiver(pointer, &error) else {
                     if let error { throw consumeRuntimeCallFailure(error) }
-                throw ABIResolutionError.invalidAddress
-            }
-            let values = try prepared.decodeArguments(pointer, startingAt: 1)
-            let output = try body(.init(declaration: declaration, description: description, receiver: receiver, frame: frame, callSignature: prepared), repeat each values)
-            if Result.self == Void.self {
+                    throw ABIResolutionError.invalidAddress
+                }
+                let values = try prepared.decodeArguments(pointer, startingAt: 1)
+                let output = try body(
+                    .init(
+                        declaration: declaration,
+                        description: description,
+                        receiver: receiver,
+                        frame: frame,
+                        callSignature: prepared
+                    ),
+                    repeat each values
+                )
+                if Result.self == Void.self {
                     guard ABIVirtualInvocationSetResult(pointer, nil, 0, &error) else {
                         throw consumeRuntimeCallFailure(error)
                     }
                 } else {
-                let result = try prepared.result.encode(output)
+                    let result = try prepared.result.encode(output)
                     guard
                         ABIVirtualInvocationSetResult(
                             pointer,
@@ -115,31 +186,71 @@ extension NativeVTable.Entry {
                         )
                     else { throw consumeRuntimeCallFailure(error) }
                 }
-        }, failure: onFailure)
+            },
+            failure: onFailure
+        )
         let parameters: [OpaquePointer?] = types.map(\.handle)
         let context = Unmanaged.passRetained(box).toOpaque()
         let owner = Unmanaged.passRetained(table).toOpaque()
-        let hook = withExtendedLifetime(image) { unsafe table.storage.withUnsafeBytes { bytes in
-            let info = ABIVirtualEntryInfo(addressPoint: bytes.baseAddress, entryCount: table.entryCount, index: index,
-                key: authentication.keyCode, discriminator: authentication.discriminator, addressDiversity: authentication.addressDiversity)
-            return parameters.withUnsafeBufferPointer { parameters in
-                ABIInstallSharedVirtualHook(info, owner, { Unmanaged<NativeVTable>.fromOpaque($0!).release() },
-                    box.result.handle, parameters.baseAddress, parameters.count, context,
-                    { context, call, _ in invokeFunctionCallback(Unmanaged<FunctionCallbackBox>.fromOpaque(context!).takeUnretainedValue(), call!) },
-                    { context, error in
-                        Unmanaged<FunctionCallbackBox>.fromOpaque(context!).takeUnretainedValue().failure(virtualHookFailure(error!))
-                    }, { Unmanaged<FunctionCallbackBox>.fromOpaque($0!).release() })!
+        let hook = withExtendedLifetime(image) {
+            unsafe table.storage.withUnsafeBytes { bytes in
+                let info = ABIVirtualEntryInfo(
+                    addressPoint: bytes.baseAddress,
+                    entryCount: table.entryCount,
+                    index: index,
+                    key: authentication.keyCode,
+                    discriminator: authentication.discriminator,
+                    addressDiversity: authentication.addressDiversity
+                )
+                func register(_ receiver: UnsafeRawPointer?) -> OpaquePointer {
+                    parameters.withUnsafeBufferPointer { parameters in
+                        ABIInstallVirtualHook(
+                            info,
+                            receiver,
+                            owner,
+                            { Unmanaged<NativeVTable>.fromOpaque($0!).release() },
+                            box.result.handle,
+                            parameters.baseAddress,
+                            parameters.count,
+                            context,
+                            { context, call, _ in
+                                invokeFunctionCallback(
+                                    Unmanaged<FunctionCallbackBox>.fromOpaque(context!)
+                                        .takeUnretainedValue(),
+                                    call!
+                                )
+                            },
+                            { context, error in
+                                Unmanaged<FunctionCallbackBox>.fromOpaque(context!)
+                                    .takeUnretainedValue().failure(virtualHookFailure(error!))
+                            },
+                            { Unmanaged<FunctionCallbackBox>.fromOpaque($0!).release() }
+                        )!
+                    }
+                }
+                if let receiverStorage {
+                    return unsafe receiverStorage.withUnsafeBytes { register($0.baseAddress) }
+                }
+                return register(nil)
             }
-        } }
+        }
         let registration = NativeVirtualHook(hook)
         if let error = ABIVirtualHookGetFailure(hook) {
-            throw NativeVirtualHookInstallationError(underlyingError: virtualHookFailure(error), registration: registration)
+            throw NativeVirtualHookInstallationError(
+                underlyingError: virtualHookFailure(error),
+                registration: registration
+            )
         }
         return registration
     }
 }
 
 private func virtualHookFailure(_ error: OpaquePointer) -> NSError {
-    NSError(domain: "ABIBridge.VirtualHook", code: Int(ABIResolutionFailureGetCode(error)),
-        userInfo: [NSLocalizedDescriptionKey: String(cString: ABIResolutionFailureGetMessage(error))])
+    NSError(
+        domain: "ABIBridge.VirtualHook",
+        code: Int(ABIResolutionFailureGetCode(error)),
+        userInfo: [
+            NSLocalizedDescriptionKey: String(cString: ABIResolutionFailureGetMessage(error))
+        ]
+    )
 }
