@@ -5,10 +5,41 @@ import ABIBridgeTestSupport
 import ABIBridgeCore
 import Darwin
 import Foundation
+import ObjectiveCFixtures
 import Testing
 
 @Suite(.serialized)
 struct VirtualEntryTests {
+    @Test func matchesImplementationInSystemVirtualTable() throws {
+        let runtime = ABIRuntime()
+        let library = ImageSelector.installName("/usr/lib/libc++abi.dylib")
+        let symbol = try runtime.resolveAndWait(
+            .cxx(.symbol(vtableFor: "std::exception")),
+            in: library
+        )
+        let implementation = try runtime.resolveAndWait(
+            .cxx(.symbol("std::exception::what() const")),
+            in: library
+        )
+        let table = try unsafe NativeVTable(
+            symbol: symbol,
+            addressPointOffset: 2 * MemoryLayout<UnsafeRawPointer>.stride,
+            entryCount: 3
+        )
+        let schema: NativePointerAuthentication =
+            NativePointerAuthentication.isEnabled
+            ? .cxxVirtualFunction(discriminator: ABICXXExceptionWhatDiscriminator()) : .unsigned
+        let entry = try unsafe table.entry(matching: implementation, authentication: schema)
+        #expect(entry.index == 2)
+        #expect(entry.declaration == implementation.declaration)
+        #expect(throws: ABIResolutionError.invalidAddress) {
+            _ = try unsafe NativeVTable(symbol: symbol, addressPointOffset: Int.max, entryCount: 1)
+        }
+        #expect(throws: ABIResolutionError.invalidAddress) {
+            _ = try unsafe NativeVTable(symbol: symbol, addressPointOffset: 16, entryCount: Int.max)
+        }
+    }
+
     @Test func nullSlotsPreserveNamedSelectionAmbiguityAndOriginalIdentity() async throws {
         let library = try FixtureLibrary(
             cxxSource: """
@@ -30,6 +61,10 @@ struct VirtualEntryTests {
             .c(.symbol("sparse", kind: .data)),
             in: .path(library.libraryURL),
             loading: .loadedOnly
+        )
+        let target = try runtime.resolveAndWait(
+            .cxx(.symbol(name)),
+            in: .path(library.libraryURL)
         )
         for count in [1, 2] {
             let table = try unsafe sparse.withUnsafeAddress {
@@ -57,6 +92,10 @@ struct VirtualEntryTests {
         let duplicate = try unsafe repeated.withUnsafeAddress {
             try unsafe NativeVTable(borrowing: $0, entryCount: 3, retaining: repeated)
         }
+        do {
+            _ = try unsafe duplicate.entry(matching: target, authentication: .unsigned)
+            Issue.record("Duplicate implementation selected a slot")
+        } catch ABIResolutionError.ambiguousDeclaration {}
         do {
             _ = try duplicate.resolveEntryAndWait(named: name, using: runtime);
             Issue.record("Null slots hid duplicate original entries")
@@ -88,6 +127,10 @@ struct VirtualEntryTests {
         let empty = try unsafe zeros.withUnsafeAddress {
             try unsafe NativeVTable(borrowing: $0, entryCount: 2, retaining: zeros)
         }
+        do {
+            _ = try unsafe empty.entry(matching: target, authentication: .unsigned)
+            Issue.record("Missing implementation selected a slot")
+        } catch ABIResolutionError.declarationNotFound {}
         do {
             _ = try empty.resolveEntryAndWait(named: name, using: runtime);
             Issue.record("Zero-fill slots acquired a named target")

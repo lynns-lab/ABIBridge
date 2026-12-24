@@ -31,6 +31,16 @@ int main(int argc,char **argv) {
         savedFailure = error.cause();
     }
     assert(savedFailure && savedFailure->code() == ABIFailureInvalidRequest);
+    const auto scope=abi_bridge::image_selector::path(argv[1]);
+    auto vtable=runtime.resolve(abi_bridge::declaration::vtable_for("VirtualFixture::Renderer"),scope);
+    auto implementation=runtime.resolve({"VirtualFixture::Renderer::value(int) const"},scope);
+    auto selected=abi_bridge::virtual_table::from_symbol(vtable,2*sizeof(void*),2)
+        .entry(implementation,info.key,info.discriminator,info.addressDiversity);
+    assert(selected.native_info().addressPoint==info.addressPoint && selected.native_info().index==info.index);
+    auto single=selected.hook_calls_on<int(int)>(*static_cast<VirtualFixture::Renderer*>(object(1)),
+        [](auto& call,int value) { return call.proceed(value)+100; },[](const auto&) noexcept { assert(false); });
+    assert(invoke(0,2)==53 && invoke(1,2)==203);
+    single.invalidate();
     auto explicitEntry=table.entry(0,info.key,info.discriminator,info.addressDiversity);
     auto second=explicitEntry.hook_shared_calls<int(int)>([](auto& call,int value) { return call.proceed(value)*2; },[](const auto&) noexcept { assert(false); });
     assert(invoke(0,2)==106 && !second.slot()->mutation.didWrite);

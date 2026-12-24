@@ -40,6 +40,7 @@ struct Callback {
     ABIImportedCallback callback;
     ABIImportedFailureHandler failure;
     ABIImportedContextRelease release;
+    const void *receiverFilter;
     std::vector<std::shared_ptr<SlotLifetime>> lifetimes;
     ~Callback() { abibridge::releaseManagedFunctionContext(context,release); }
 };
@@ -85,6 +86,21 @@ bool sameSchema(const Entry& entry, ABIImportSlot slot, const std::vector<size_t
 }
 }
 
+uintptr_t ABIUnsafeOriginalFunctionSlotBits(const void *slot) {
+    WorkScope work;
+    auto& r = registry();
+    std::lock_guard writer(r.mutex);
+    uintptr_t bits;
+    std::memcpy(&bits, slot, sizeof(bits));
+    const auto address = reinterpret_cast<uintptr_t>(slot);
+    for (auto i = r.entries.lower_bound({address, 0}); i != r.entries.end() && i->first.first == address; ++i) {
+        const auto& entry = *i->second;
+        if (entry.published && entry.installed == bits)
+            return entry.original;
+    }
+    return bits;
+}
+
 void abibridge::releaseManagedFunctionContext(void *context, ABIImportedContextRelease release) {
     WorkScope client(false);
     release(context);
@@ -109,6 +125,14 @@ void invokePredecessor(Entry& entry, void *const *args, void *output) {
         ABIVirtualCallTargetFunction(entry.lifetime->target.get()), output, args);
 }
 void invoke(Entry& entry, const Chain& chain, size_t count, void *const *args, void *output) {
+    // Only virtual registrations can filter by the implicit subobject pointer.
+    // Skip a run of unrelated objects without allocating frames or recursing.
+    if (count && chain[count-1]->receiverFilter) {
+        const void *receiver;
+        std::memcpy(&receiver, args[0], sizeof(receiver));
+        while (count && chain[count-1]->receiverFilter && chain[count-1]->receiverFilter != receiver)
+            --count;
+    }
     if (!count) {
         WorkScope client(false);
         invokePredecessor(entry, args, output);
@@ -197,11 +221,11 @@ ABIImportedHook *ABICreateFailedImportedHook(ABIResolutionFailure *error) {
 ABIImportedHook *abibridge::createManagedFunctionHook(std::vector<ManagedFunctionSlot> selected,
     const ABIValueType *resultType, const ABIValueType *const *parameters, size_t count,
     void *context, ABIImportedCallback callback, ABIImportedFailureHandler onFailure,
-    ABIImportedContextRelease release) {
+    ABIImportedContextRelease release, const void *receiverFilter) {
     WorkScope internal;
     if (!release) return nullptr;
     TransferredContext transferred{context, release};
-    auto ownedCallback = std::unique_ptr<Callback>(new Callback{context,callback,onFailure,release});
+    auto ownedCallback = std::unique_ptr<Callback>(new Callback{context,callback,onFailure,release,receiverFilter});
     transferred.relinquish();
     auto behavior = std::shared_ptr<Callback>(std::move(ownedCallback));
     auto hook = std::make_unique<ABIImportedHook>();

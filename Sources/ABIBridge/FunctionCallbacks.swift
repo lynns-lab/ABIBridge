@@ -12,7 +12,9 @@ final class FunctionCallbackFrame {
     func use<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
         lock.lock()
         guard let pointer else { lock.unlock(); throw FunctionCallbackFrameError.expiredInvocation }
-        guard pthread_equal(thread, pthread_self()) != 0 else { lock.unlock(); throw FunctionCallbackFrameError.wrongThread }
+        guard pthread_equal(thread, pthread_self()) != 0 else {
+            lock.unlock(); throw FunctionCallbackFrameError.wrongThread
+        }
         lock.unlock()
         return try body(pointer)
     }
@@ -45,7 +47,8 @@ struct FunctionCallbackSignature<Result, each Argument>: Sendable {
         }
         guard ok else { throw consumeImportedHookFailure(error, declaration: declaration) }
         let output = NativeValueStorage(size: result.type.size, alignment: result.type.alignment)
-        guard ABIImportedInvocationReadResult(pointer, output.address, result.type.size, &error) else {
+        guard ABIImportedInvocationReadResult(pointer, output.address, result.type.size, &error)
+        else {
             throw consumeImportedHookFailure(error, declaration: declaration)
         }
         return try result.decode(output)
@@ -59,7 +62,14 @@ struct FunctionCallbackSignature<Result, each Argument>: Sendable {
             defer { index += 1 }
             let storage = NativeValueStorage(size: codec.type.size, alignment: codec.type.alignment)
             var error: OpaquePointer?
-            guard ABIImportedInvocationReadArgument(pointer, index, storage.address, codec.type.size, &error)
+            guard
+                ABIImportedInvocationReadArgument(
+                    pointer,
+                    index,
+                    storage.address,
+                    codec.type.size,
+                    &error
+                )
             else { throw consumeImportedHookFailure(error, declaration: declaration) }
             return try codec.decode(storage)
         }
@@ -68,6 +78,7 @@ struct FunctionCallbackSignature<Result, each Argument>: Sendable {
 }
 
 final class FunctionCallbackBox {
+    private let owner: Any?
     let result: RuntimeValueType
     let parameters: [RuntimeValueType]
     let declaration: NativeDeclaration?
@@ -77,10 +88,12 @@ final class FunctionCallbackBox {
         result: RuntimeValueType,
         parameters: [RuntimeValueType],
         declaration: NativeDeclaration? = nil,
+        retaining owner: Any? = nil,
         invoke: @escaping (OpaquePointer) throws -> Void,
         failure: @escaping @Sendable (any Error) -> Void
     ) {
         self.result = result; self.parameters = parameters; self.declaration = declaration;
+        self.owner = owner
         self.invoke = invoke; self.failure = failure
     }
     func reportNativeFailure(_ failure: OpaquePointer) {
@@ -89,8 +102,7 @@ final class FunctionCallbackBox {
 }
 
 func invokeFunctionCallback(_ box: FunctionCallbackBox, _ call: OpaquePointer) -> Bool {
-    do { try box.invoke(call) }
-    catch { box.failure(error) }
+    do { try box.invoke(call) } catch { box.failure(error) }
     // A failure without an assigned result uses native fallback or the latest
     // completed continuation, while preserving the original Swift error above.
     return true

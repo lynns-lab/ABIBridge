@@ -37,6 +37,7 @@ int32_t ABICXXBaseOracle(const void *value);
 int32_t ABICXXSecondaryOracle(const void *value);
 uintptr_t ABICXXBaseVTableDiscriminator(void);
 uintptr_t ABICXXSecondaryVTableDiscriminator(void);
+uintptr_t ABICXXExceptionWhatDiscriminator(void);
 uintptr_t ABICXXBaseSlotDiscriminator(void);
 uintptr_t ABICXXSecondarySlotDiscriminator(void);
 void ABICXXStoreSignedDataPointer(void *storage, const void *value);

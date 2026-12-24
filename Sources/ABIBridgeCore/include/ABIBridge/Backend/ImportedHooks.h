@@ -23,6 +23,9 @@ size_t ABIImportSelectionCount(const ABIImportSelection *);
 ABIImportSlot ABIImportSelectionGet(const ABIImportSelection *, size_t);
 ABIImportedHook *ABICreateImportedHook(ABIImportSelection *, const ABIValueType *, const ABIValueType *const *, size_t,
     void *, ABIImportedCallback, ABIImportedFailureHandler, ABIImportedContextRelease);
+// Reads one live function pointer. For a managed dispatcher return the captured
+// predecessor, including after invalidation. Caller keeps the slot readable.
+uintptr_t ABIUnsafeOriginalFunctionSlotBits(const void *slot);
 ABIImportedHook *ABICreateFailedImportedHook(ABIResolutionFailure *ownedFailure);
 #ifdef __cplusplus
 }

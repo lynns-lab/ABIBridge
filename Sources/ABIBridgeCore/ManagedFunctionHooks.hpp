@@ -1,6 +1,7 @@
 #include <ABIBridge/Backend/ImportedHooks.h>
 #pragma once
 #include <ABIBridge/ImportedHooks.h>
+#include <ABIBridge/Backend/ManagedVirtualEntry.h>
 #include <memory>
 #include <vector>
 
@@ -27,6 +28,11 @@ struct TransferredContext {
     void relinquish() { release = nullptr; }
 };
 ABIImportedHook *createManagedFunctionHook(std::vector<ManagedFunctionSlot> slots,
+    const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
+    void *context, ABIImportedCallback callback, ABIImportedFailureHandler failure,
+    ABIImportedContextRelease release, const void *receiverFilter = nullptr);
+ABIImportedHook *createManagedVirtualHook(ABIManagedVirtualEntry entry, const void *receiverFilter,
+    void *storageContext, ABIImportedContextRelease releaseStorage,
     const ABIValueType *result, const ABIValueType *const *parameters, size_t count,
     void *context, ABIImportedCallback callback, ABIImportedFailureHandler failure,
     ABIImportedContextRelease release);

@@ -19,6 +19,22 @@ typedef struct {
     bool addressDiversity;
 } ABIVirtualEntryInfo;
 
+/// Borrows the address point at a byte offset from a nonnull vtable or data symbol.
+/// The caller establishes the absolute layout, readable extent and slot count. Only
+/// section bounds are checked. Keep the symbol alive while using the result.
+/// Returns null with an owned error on failure.
+const void *ABIVirtualTableAddressPoint(const ABIResolvedSymbol *symbol,
+    size_t byteOffset, size_t entryCount, ABIResolutionFailure **error);
+
+/// Matches a nonnull implementation or thunk against absolute function slots.
+/// Supply the target slot schema. Managed dispatchers match their predecessor.
+/// Keep the table and implementation alive and coordinate external writers.
+/// On success writes borrowed metadata to nonnull info. On missing or ambiguous
+/// matches and invalid inputs, returns false with an owned error.
+bool ABIFindVirtualEntry(const void *addressPoint, size_t entryCount,
+    const ABIResolvedSymbol *implementation, int32_t key, uintptr_t discriminator,
+    bool addressDiversity, ABIVirtualEntryInfo *info, ABIResolutionFailure **error);
+
 /// Selects an absolute entry by a qualified C++ implementation declaration. The caller supplies the actual address point and function-entry count. Original chained fixups establish target and authentication identity, so a replaced live pointer does not change selection. No image is loaded. Missing files/symbol identities and ambiguous aliases are reported instead of guessing from a current target address. Unsupported tables need adapters.
 ///
 /// Keep the runtime and table alive during lookup. Returns an owned entry or null and an owned failure. Success clears *error; an old *error is overwritten, not released. Name is nonnull UTF-8; no mangled spelling is required.
