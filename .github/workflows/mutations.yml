@@ -17,6 +17,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -76,6 +77,16 @@ jobs:
           echo "c74855f375dd5ea0be1098f40f919f2bde87f55b61255927dae363d49d80154a  $package.tar.gz" | shasum -a 256 --check
           tar -xzf "$package.tar.gz" "$package/xcmutate"
           echo "$RUNNER_TEMP/$package" >> "$GITHUB_PATH"
+      - name: Select the shard for the original run date
+        if: steps.sources.outputs.selected == 'true' && github.event_name != 'pull_request' && inputs.scope == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Jobs can start on different days, especially on a retry.
+          shard=$(curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" |
+            jq -er '((.created_at | fromdateiso8601) / 86400 | floor) % 256 + 1')
+          echo "DAILY_SHARD=$shard/256" >> "$GITHUB_ENV"
       - name: Test Swift mutations
         if: steps.sources.outputs.selected == 'true'
         env:
@@ -86,9 +97,7 @@ jobs:
           elif [[ "$SCOPE" == *::* ]]; then
             selection=(--only "$SCOPE")
           else
-            # PRs and manual jobs also advance the workflow run number.
-            day=$(( $(date -u +%s) / 86400 ))
-            selection=(--shard "${SCOPE:-$(( day % 256 + 1 ))/256}")
+            selection=(--shard "${SCOPE:-$DAILY_SHARD}")
           fi
           files=()
           while IFS= read -r -d '' file; do files+=("$file"); done < "$RUNNER_TEMP/sources"
