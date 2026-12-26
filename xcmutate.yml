@@ -1,0 +1,17 @@
+run:
+  workspace: ABIBridge.xcworkspace
+  destination: 'platform=macOS,arch=arm64'
+  selectTests: reach
+  # Fixtures load and unload libraries in the process-wide image catalog.
+  sharedProcess: false
+
+profiles:
+  runtime:
+    scheme: ABIBridgeRuntime
+  api:
+    scheme: ABIBridge
+    buildArg:
+      - SWIFT_OPTIMIZATION_LEVEL=-O
+      - GCC_OPTIMIZATION_LEVEL=s
+  swiftui:
+    scheme: ArchitectureValidation
