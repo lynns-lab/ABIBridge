@@ -11,7 +11,8 @@ cd "$task_root"
 xcodebuild docbuild \
   -scheme ABIBridgeSwiftUI \
   -destination 'generic/platform=macOS' \
-  -derivedDataPath "$task_derived"
+  -derivedDataPath "$task_derived" \
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
 
 # Validate this package strictly without treating dependency documentation
 # warnings as failures of ABIBridge's catalog.
