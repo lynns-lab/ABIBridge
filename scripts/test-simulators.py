@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 import uuid
 
 PLATFORMS = {
@@ -90,20 +89,14 @@ def run_platform(platform, root, build_dir, result_dir, test_minutes, only_testi
         common = ['xcodebuild', '-workspace', str(root / 'ABIBridge.xcworkspace'),
                   '-destination', f'platform={platform} Simulator,id={device}',
                   '-derivedDataPath', str(build_dir), 'WATCHOS_DEPLOYMENT_TARGET=27.0',
-                  'CODE_SIGNING_ALLOWED=NO']
+                  'ARCHS=arm64', 'CODE_SIGNING_ALLOWED=NO']
         try:
-            deadline = time.monotonic() + test_minutes * 60
-            subprocess.run(['xcrun', 'simctl', 'boot', device], check=True, timeout=60)
-            subprocess.run([*common, 'build-for-testing', '-scheme', scheme],
-                           cwd=root, check=True, timeout=max(0, deadline - time.monotonic()))
-            subprocess.run(['xcrun', 'simctl', 'bootstatus', device, '-b'], check=True,
-                           timeout=min(300, max(0, deadline - time.monotonic())))
-            subprocess.run([*common, 'test-without-building', '-scheme', scheme,
+            subprocess.run([*common, 'test', '-scheme', scheme,
                             '-parallel-testing-enabled', 'NO',
                             '-collect-test-diagnostics', collect_test_diagnostics,
                             '-resultBundlePath', str(result_dir / f'{name}.xcresult'),
                             *[f'-only-testing:{selection}' for selection in only_testing]],
-                           cwd=root, check=True, timeout=max(0, deadline - time.monotonic()))
+                           cwd=root, check=True, timeout=test_minutes * 60)
         except Exception as error:
             failures.append(f'{platform} tests: {error}')
         if build_swiftui and any((root / 'Sources/ABIBridgeSwiftUI').glob('*.swift')):

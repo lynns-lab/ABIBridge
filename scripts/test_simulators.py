@@ -31,6 +31,7 @@ class SimulatorTests(unittest.TestCase):
 
     def test_failed_tests_still_build_swiftui_and_clean_only_the_created_device(self):
         calls = []
+        saved = []
 
         def output(*args):
             if 'runtimes' in args:
@@ -45,11 +46,8 @@ class SimulatorTests(unittest.TestCase):
 
         def run(args, **kwargs):
             calls.append(args)
-            if args[:3] == ['xcrun', 'simctl', 'boot']:
-                states = list((root / 'results').glob('*.device.json'))
-                self.assertEqual(len(states), 1)
-                self.assertEqual(json.loads(states[0].read_text())['udid'], 'owned-device')
-            if 'test-without-building' in args:
+            if 'test' in args:
+                saved.extend(json.loads(path.read_text())['udid'] for path in (root / 'results').glob('*.device.json'))
                 raise subprocess.CalledProcessError(65, args)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -59,18 +57,13 @@ class SimulatorTests(unittest.TestCase):
             (source / 'View.swift').touch()
             with patch.object(simulators, 'output', side_effect=output), patch.object(simulators.subprocess, 'run', side_effect=run):
                 failures = simulators.run_platform('iOS', root, root / 'build', root / 'results', 25)
+        self.assertEqual(saved, ['owned-device'])
         self.assertEqual(len(failures), 1)
         self.assertIn('iOS tests', failures[0])
-        test = next(call for call in calls if 'test-without-building' in call)
+        test = next(call for call in calls if 'test' in call)
         self.assertEqual(test[test.index('-collect-test-diagnostics') + 1], 'never')
         self.assertIn('-resultBundlePath', test)
-        boot = ['xcrun', 'simctl', 'boot', 'owned-device']
-        build = next(call for call in calls if 'build-for-testing' in call)
-        join = ['xcrun', 'simctl', 'bootstatus', 'owned-device', '-b']
-        self.assertLess(calls.index(boot), calls.index(build))
-        self.assertLess(calls.index(build), calls.index(join))
-        self.assertLess(calls.index(join), calls.index(test))
-        self.assertIn('platform=iOS Simulator,id=owned-device', build)
+        self.assertFalse(any('boot' in call or 'bootstatus' in call for call in calls))
         self.assertIn('platform=iOS Simulator,id=owned-device', test)
         self.assertTrue(any('ABIBridgeSwiftUI' in call for call in calls))
         self.assertIn(['xcrun', 'simctl', 'shutdown', 'owned-device'], calls)
@@ -106,38 +99,42 @@ class SimulatorTests(unittest.TestCase):
                 self.assertEqual(simulators.main(), 0)
         commands = [call.args[0] for call in run.call_args_list]
         builds = [command for command in commands if command[0] == 'xcodebuild']
-        self.assertEqual(len(builds), 2)
+        self.assertEqual(len(builds), 1)
+        self.assertIn('test', builds[0])
         self.assertEqual(builds[0][builds[0].index('-workspace') + 1], str(root.resolve() / 'ABIBridge.xcworkspace'))
         self.assertIn('ABIBridgeRuntime', builds[0])
         self.assertNotIn('ABIBridgeSwiftUI', builds[0])
-        self.assertEqual(builds[1][builds[1].index('-collect-test-diagnostics') + 1], 'on-failure')
+        self.assertEqual(builds[0][builds[0].index('-collect-test-diagnostics') + 1], 'on-failure')
         self.assertIn(['xcrun', 'simctl', 'delete', 'owned-device'], commands)
 
-    def test_boot_or_build_failure_preserves_failed_cleanup_for_the_workflow(self):
+    def test_timeout_preserves_failed_cleanup_for_the_workflow(self):
         catalog = json.dumps({'devices': {'runtime': [
             {'udid': 'owned-device', 'state': 'Booted'},
             {'udid': 'other-device', 'state': 'Booted'}]}})
-        for stage in ('boot', 'build-for-testing'):
-            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                def fail(args, **kwargs):
-                    if stage in args or 'delete' in args:
-                        raise subprocess.CalledProcessError(1, args)
-                with patch.object(simulators, 'output', side_effect=[
-                        json.dumps({'runtimes': [runtime('26.5')]}), '26.5', 'owned-device', catalog]), \
-                        patch.object(simulators.subprocess, 'run', side_effect=fail) as run:
-                    failures = simulators.run_platform(
-                        'iOS', root, root / 'build', root / 'results', 25, build_swiftui=False)
-                self.assertEqual(len(failures), 2)
-                self.assertFalse(any('test-without-building' in call.args[0] for call in run.call_args_list))
-                self.assertEqual(len(list((root / 'results').glob('*.device.json'))), 1)
-                with patch.object(simulators, 'output', return_value=catalog), \
-                        patch.object(simulators.subprocess, 'run') as cleanup:
-                    self.assertEqual(simulators.cleanup_saved_devices(root / 'results'), [])
-                self.assertIn(unittest.mock.call(['xcrun', 'simctl', 'delete', 'owned-device'], check=True),
-                              cleanup.call_args_list)
-                self.assertFalse(any('other-device' in call.args[0] for call in cleanup.call_args_list))
-                self.assertEqual(list((root / 'results').glob('*.device.json')), [])
+
+        def fail(args, **kwargs):
+            if 'test' in args:
+                raise subprocess.TimeoutExpired(args, kwargs['timeout'])
+            if 'delete' in args:
+                raise subprocess.CalledProcessError(1, args)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(simulators, 'output', side_effect=[
+                    json.dumps({'runtimes': [runtime('26.5')]}), '26.5', 'owned-device', catalog]), \
+                    patch.object(simulators.subprocess, 'run', side_effect=fail) as run:
+                failures = simulators.run_platform(
+                    'iOS', root, root / 'build', root / 'results', 25, build_swiftui=False)
+            self.assertEqual(len(failures), 2)
+            self.assertEqual(run.call_args_list[0].kwargs['timeout'], 25 * 60)
+            self.assertEqual(len(list((root / 'results').glob('*.device.json'))), 1)
+            with patch.object(simulators, 'output', return_value=catalog), \
+                    patch.object(simulators.subprocess, 'run') as cleanup:
+                self.assertEqual(simulators.cleanup_saved_devices(root / 'results'), [])
+            self.assertIn(unittest.mock.call(['xcrun', 'simctl', 'delete', 'owned-device'], check=True),
+                          cleanup.call_args_list)
+            self.assertFalse(any('other-device' in call.args[0] for call in cleanup.call_args_list))
+            self.assertEqual(list((root / 'results').glob('*.device.json')), [])
 
     def test_both_shutdown_and_deletion_failures_remain_observable(self):
         catalog = {'devices': {'runtime': [{'udid': 'owned-device', 'state': 'Booted'}]}}
