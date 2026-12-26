@@ -85,6 +85,10 @@ struct SwiftSymbolIndexTests {
                 "First", "choose(_:transform:)", nil as RuntimeSwiftDeclaration.Accessor?
             ),
             (
+                "First.choose((extension in First):Swift.Int.Nested) -> Swift.Int",
+                "First", "choose(_:)", nil
+            ),
+            (
                 "First.(unknown context at $1).Box<A where A == (Swift.Int) -> Swift.String>.apply(A) -> (Swift.Int) -> Swift.String",
                 "First.(unknown context at $1).Box", "apply(_:)", nil
             ),
