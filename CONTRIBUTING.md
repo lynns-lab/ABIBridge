@@ -90,7 +90,11 @@ The Swift mutation testing workflow uses [xcmutate 0.22.0](https://github.com/Ry
 
 Check both reports for a Runtime change. A public API test can catch a mutation that the lower-level tests miss. `Survived` means the selected tests executed the change and still passed. `NotReached` means none reached it. Check whether a caller can observe the difference before adding a test. The workflow gives each profile 45 minutes and lists unfinished mutations in `pendingKeys` in the profile's `mutation.json` artifact.
 
-To repeat a finding, install the linked release and copy the key from the report. Use the same profile and key before and after adding a test. The unmodified code should pass and the mutation should change to `Killed`.
+At 18:23 UTC each day the workflow selects one of 256 groups of mutations across existing sources. xcmutate assigns each mutation to a shard by its stable key. The UTC day selects the shard, so pull requests and manual runs do not advance the rotation. Each report covers its own revision and shard.
+
+To repeat a finding on GitHub, select **Actions → Swift mutation testing → Run workflow**, choose the branch and profile, and paste the mutation key or shard (for example, `42/256`) into **scope**. Leave it blank for today's shard. Use the same profile and key before and after adding a test. The unmodified code should pass and the mutation should change to `Killed`.
+
+To repeat a finding locally, install the linked release and copy the key from the report.
 
 ```sh
 xcmutate run --profile runtime --only '<key>'
