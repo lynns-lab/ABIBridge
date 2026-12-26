@@ -78,6 +78,26 @@ bash scripts/test-package.sh api \
 
 For changes to value handling, ownership, or calling conventions, also run the affected suites with `-configuration Release ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`. The architecture settings prevent Xcode from also building unsupported x86_64 slices. The focused external consumer check below verifies native C linkage in Release.
 
+### Swift mutation testing
+
+The Swift mutation testing workflow uses [xcmutate 0.22.0](https://github.com/RyoHirota68/xcmutate/releases/tag/v0.22.0) to change one expression or statement at a time on the Swift lines a pull request changes. Findings are advisory. A failed build, failing baseline or runner error needs investigation before you can judge the tests.
+
+| Profile | Sources | macOS scheme |
+| --- | --- | --- |
+| `runtime` | ABIBridgeRuntime | ABIBridgeRuntime |
+| `api` | ABIBridge and ABIBridgeRuntime | ABIBridge |
+| `swiftui` | ABIBridgeSwiftUI | ArchitectureValidation |
+
+Check both reports for a Runtime change. A public API test can catch a mutation that the lower-level tests miss. `Survived` means the selected tests executed the change and still passed. `NotReached` means none reached it. Check whether a caller can observe the difference before adding a test. The workflow gives each profile 45 minutes and lists unfinished mutations in `pendingKeys` in the profile's `mutation.json` artifact.
+
+To repeat a finding, install the linked release and copy the key from the report. Use the same profile and key before and after adding a test. The unmodified code should pass and the mutation should change to `Killed`.
+
+```sh
+xcmutate run --profile runtime --only '<key>'
+```
+
+To examine a file locally, use `xcmutate list --keys Sources/ABIBridgeRuntime/SwiftFormalSyntax.swift`. The profiles use separate test processes for each mutation because fixtures load and unload libraries. The `api` profile uses the same optimization settings as CI.
+
 ### Conformance matrix
 
 `ConformanceMatrixTests` compiles one provider module per build variant and compares each ABIBridge call with a compiled native call of the same declaration. Variants combine library evolution, optimization, and stripped local symbols, which leave library-evolution class members with only their dispatch thunks and method descriptors. CI runs three variants; run all six locally with:

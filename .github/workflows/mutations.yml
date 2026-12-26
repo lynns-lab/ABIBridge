@@ -1,0 +1,85 @@
+name: Swift mutation testing
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutations-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  mutations:
+    name: Mutation report (${{ matrix.profile }})
+    runs-on: >-
+      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
+          'xcode-runnerkit-public' || 'xcode-27' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [runtime, api, swiftui]
+    env:
+      PROFILE: ${{ matrix.profile }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select changed Swift sources
+        id: sources
+        run: |
+          case "$PROFILE" in
+            runtime) paths=('Sources/ABIBridgeRuntime/*.swift') ;;
+            api) paths=('Sources/ABIBridge/*.swift' 'Sources/ABIBridgeRuntime/*.swift') ;;
+            swiftui) paths=('Sources/ABIBridgeSwiftUI/*.swift') ;;
+          esac
+          git diff --no-renames --diff-filter=AMT --name-only -z "$BASE_SHA" HEAD -- "${paths[@]}" > "$RUNNER_TEMP/sources"
+          if [[ -s "$RUNNER_TEMP/sources" ]]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Select Xcode and install xcmutate
+        if: steps.sources.outputs.changed == 'true'
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            DEVELOPER_DIR="$(xcode-select -p)"
+          elif [[ -d /Applications/Xcode_27.3.app/Contents/Developer ]]; then
+            DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer
+          else
+            DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          package=xcmutate-0.22.0-macos-universal
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/RyoHirota68/xcmutate/releases/download/v0.22.0/$package.tar.gz" -o "$package.tar.gz"
+          echo "c74855f375dd5ea0be1098f40f919f2bde87f55b61255927dae363d49d80154a  $package.tar.gz" | shasum -a 256 --check
+          tar -xzf "$package.tar.gz" "$package/xcmutate"
+          echo "$RUNNER_TEMP/$package" >> "$GITHUB_PATH"
+      - name: Test mutations on changed lines
+        if: steps.sources.outputs.changed == 'true'
+        run: |
+          files=()
+          while IFS= read -r -d '' file; do files+=("$file"); done < "$RUNNER_TEMP/sources"
+          reports="$RUNNER_TEMP/reports"
+          mkdir -p "$reports"
+          xcmutate run --profile "$PROFILE" --since "$BASE_SHA" --time-limit 45m \
+            --work-dir "$RUNNER_TEMP/xcmutate" --no-caffeinate \
+            --progress-file "$reports/progress.jsonl" --report github:- \
+            --report "markdown:$GITHUB_STEP_SUMMARY" --report "json:$reports/mutation.json" \
+            "${files[@]}"
+          pending=$(jq '.pendingKeys | length' "$reports/mutation.json")
+          if (( pending )); then
+            echo "::warning::Incomplete mutation report. See pendingKeys in mutation.json for $pending untested mutations."
+          fi
+      - name: Keep mutation results
+        if: always() && steps.sources.outputs.changed == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mutations-${{ matrix.profile }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: warn

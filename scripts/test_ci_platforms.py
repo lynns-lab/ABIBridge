@@ -35,7 +35,8 @@ class PlatformCoverageTests(unittest.TestCase):
     def test_docs_and_host_tests_only_use_macos(self):
         base = self.tree({'README.md': 'guide'})
         for path in ('Tests/ABIBridgeTests/LookupTests.swift', 'scripts/test-native-consumer.sh',
-                     'scripts/build-documentation.sh', '.github/workflows/documentation.yml'):
+                     'scripts/build-documentation.sh', '.github/workflows/documentation.yml',
+                     '.github/workflows/mutations.yml', 'xcmutate.yml'):
             with self.subTest(path=path):
                 head = self.tree({path: 'test'})
                 self.assertEqual(self.coverage(base, head), 'devices=false\nsimulator=false')
