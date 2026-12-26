@@ -32,7 +32,7 @@ env:
 jobs:
   select:
     name: Select suites
-    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    if: inputs.revision != '' || github.event_name != 'pull_request' || github.event.action != 'closed'
     runs-on: &checks >-
       ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'ubuntu-24.04' }}
@@ -53,13 +53,13 @@ jobs:
           persist-credentials: false
       - name: Check for a validated merge tree
         id: lookup
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && !inputs.revision
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/check-validation.sh
       - name: Select suites affected by the changes
         id: selection
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && !inputs.revision
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 .github/scripts/select-suites.py "$BASE_SHA" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
@@ -192,7 +192,7 @@ jobs:
     needs: [select, macos, devices, ios]
     # Require each selected job to pass, including every matrix entry.
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' &&
+      ${{ !cancelled() && github.event_name == 'pull_request' && !inputs.revision &&
           needs.select.result == 'success' && needs.macos.result == 'success' &&
           needs.devices.result == (needs.select.outputs.devices == 'false' && 'skipped' || 'success') &&
           needs.ios.result == (needs.select.outputs.ios == 'false' && 'skipped' || 'success') }}
