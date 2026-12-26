@@ -20,8 +20,9 @@ def platform_jobs(base, head):
         if path.startswith(('Docs/', 'Sources/ABIBridge/ABIBridge.docc/',
                             'Sources/ABIBridgeSwiftUI/ABIBridgeSwiftUI.docc/')):
             continue
-        # This script runs only in the macOS consumer job.
-        if path == 'scripts/test-native-consumer.sh':
+        # These inputs belong to macOS consumer or documentation builds.
+        if path in ('scripts/test-native-consumer.sh', 'scripts/build-documentation.sh',
+                    '.github/workflows/documentation.yml'):
             continue
         if path.endswith('.swift') and path.startswith((
             'Tests/ABIBridgeTests/', 'Tests/ABIBridgeLocalTests/', 'Tests/NativeConsumer/Sources/',
