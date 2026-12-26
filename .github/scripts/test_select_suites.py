@@ -1,9 +1,14 @@
 """Exercise coverage selection with real Git trees, including deleted paths."""
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import zipfile
+
+import idle_mutations
 
 
 class PlatformCoverageTests(unittest.TestCase):
@@ -88,6 +93,32 @@ class PlatformCoverageTests(unittest.TestCase):
 
     def test_missing_base_needs_all_jobs(self):
         self.assertEqual(self.coverage('missing', self.tree({})), 'devices=true\nsimulator=true')
+
+
+class IdleMutationTests(unittest.TestCase):
+    def test_only_the_previous_automatic_run_for_this_profile_advances_the_rotation(self):
+        report = {'shard': {'index': 256, 'count': 256}, 'pendingKeys': []}
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr('mutation.json', json.dumps(report))
+        runs = [dict(id=i, run_attempt=2, event='workflow_dispatch', display_title=name, head_repository={'id': 42})
+                for i, name in [(4, 'Idle mutations (api)'), (3, 'Idle mutations (runtime)'),
+                                (2, 'Swift mutation testing'), (1, 'Idle mutations (api)')]]
+        with patch.object(idle_mutations, 'download', side_effect=[
+                json.dumps({'workflow_runs': runs}), json.dumps({'artifacts': [{'id': 7, 'expired': False}]}),
+                archive.getvalue()]) as download:
+            previous = idle_mutations.previous_report('api', 'main', 4, 42)
+        self.assertEqual(download.call_args_list[1].args, ('runs/1/artifacts?name=mutations-api-2',))
+        self.assertEqual(idle_mutations.selection(previous, []), ['--shard', '1/256'])
+
+    def test_continue_only_pending_keys_that_still_exist(self):
+        report = {'shard': {'index': 78, 'count': 256}, 'pendingKeys': ['removed', 'pending']}
+        listing = {'files': [{'mutants': [{'key': 'done'}, {'key': 'pending'}]}]}
+        with patch.object(subprocess, 'check_output', return_value=json.dumps(listing)):
+            self.assertEqual(idle_mutations.selection(report, ['File.swift']),
+                             ['--shard', '78/256', '--only', 'pending'])
+            report['pendingKeys'] = ['removed']
+            self.assertEqual(idle_mutations.selection(report, ['File.swift']), ['--shard', '79/256'])
 
 
 if __name__ == '__main__':

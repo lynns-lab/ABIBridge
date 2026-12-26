@@ -1,4 +1,5 @@
 name: Swift mutation testing
+run-name: ${{ inputs.scope == 'idle' && format('Idle mutations ({0})', inputs.profile) || github.event.pull_request.title || 'Swift mutation testing' }}
 
 on:
   pull_request:
@@ -13,15 +14,15 @@ on:
         options: [runtime, api, swiftui]
         required: true
       scope:
-        description: Mutation key or shard (e.g. 42/256). Leave blank for today's shard.
+        description: Mutation key, shard (42/256) or idle to resume automatic checks. Leave blank for today's shard.
         type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: mutations-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: mutations-${{ inputs.scope == 'idle' && format('idle-{0}-{1}', github.ref, inputs.profile) || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -70,6 +71,12 @@ jobs:
 
   mutations:
     needs: select
+    permissions:
+      actions: read
+      contents: read
+    env:
+      PROFILE: ${{ matrix.profile }}
+      FILES: ${{ toJSON(matrix.files) }}
     if: needs.select.outputs.matrix != '[]'
     name: Mutation report (${{ matrix.profile }})
     runs-on: >-
@@ -93,14 +100,22 @@ jobs:
           echo "c74855f375dd5ea0be1098f40f919f2bde87f55b61255927dae363d49d80154a  $package.tar.gz" | shasum -a 256 --check
           tar -xzf "$package.tar.gz" "$package/xcmutate"
           echo "$RUNNER_TEMP/$package" >> "$GITHUB_PATH"
+      - name: Continue the previous automatic report
+        if: inputs.scope == 'idle'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/idle_mutations.py > "$RUNNER_TEMP/selection"
       - name: Test Swift mutations
         env:
-          PROFILE: ${{ matrix.profile }}
-          FILES: ${{ toJSON(matrix.files) }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SCOPE: ${{ inputs.scope || needs.select.outputs.shard }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          budget=45m
+          if [[ "$SCOPE" == idle ]]; then
+            budget=20m
+            selection=()
+            while IFS= read -r -d '' arg; do selection+=("$arg"); done < "$RUNNER_TEMP/selection"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             selection=(--since "$BASE_SHA")
           elif [[ "$SCOPE" == *::* ]]; then
             selection=(--only "$SCOPE")
@@ -112,7 +127,7 @@ jobs:
           while IFS= read -r -d '' file; do files+=("$file"); done < "$RUNNER_TEMP/sources"
           reports="$RUNNER_TEMP/reports"
           mkdir -p "$reports"
-          xcmutate run --profile "$PROFILE" "${selection[@]}" --time-limit 45m \
+          xcmutate run --profile "$PROFILE" "${selection[@]}" --time-limit "$budget" \
             --work-dir "$RUNNER_TEMP/xcmutate" --no-caffeinate \
             --progress-file "$reports/progress.jsonl" --report github:- \
             --report "markdown:$GITHUB_STEP_SUMMARY" --report "json:$reports/mutation.json" \

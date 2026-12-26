@@ -94,6 +94,8 @@ At 18:23 UTC each day the workflow selects one of 256 groups of mutations across
 
 To repeat a finding on GitHub, select **Actions → Swift mutation testing → Run workflow**, choose the branch and profile, and paste the mutation key or shard (for example, `42/256`) into **scope**. Leave it blank for today's shard. Use the same profile and key before and after adding a test. The unmodified code should pass and the mutation should change to `Killed`.
 
+Choose `idle` as the scope to continue automatic checks on the selected branch. Each profile uses its last successful scheduled or idle report. It retries the remaining keys that still exist, then advances one shard per dispatch. An idle run has a 20-minute budget. If the last report expired, the next run warns and starts at shard 1. Manual keys and explicit shards do not advance this rotation.
+
 To repeat a finding locally, install the linked release and copy the key from the report.
 
 ```sh
