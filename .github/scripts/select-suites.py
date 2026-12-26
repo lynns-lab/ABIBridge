@@ -1,6 +1,26 @@
-"""Select device builds and Simulator tests from the targets they cover."""
+"""Select platform checks and mutation tests from the targets they cover."""
+import json
 import subprocess
 import sys
+
+
+def mutation_jobs(profile, *revisions):
+    command = (['diff', '--no-renames', '--no-ext-diff', '--diff-filter=AMT', '--name-only', *revisions]
+               if revisions else ['ls-files'])
+    paths = subprocess.check_output(['git', *command, '-z', '--', 'Sources/*.swift'])
+    sources = paths.decode('utf-8', 'surrogateescape').split('\0')[:-1]
+    jobs = []
+    for name, directories in (
+        ('runtime', ('Sources/ABIBridgeRuntime/',)),
+        ('api', ('Sources/ABIBridge/', 'Sources/ABIBridgeRuntime/')),
+        ('swiftui', ('Sources/ABIBridgeSwiftUI/',)),
+    ):
+        if profile and name != profile:
+            continue
+        files = [path for path in sources if path.startswith(directories)]
+        if files:
+            jobs.append({'profile': name, 'files': files})
+    return jobs
 
 
 def platform_jobs(base, head):
@@ -43,6 +63,9 @@ def platform_jobs(base, head):
 
 
 if __name__ == '__main__':
-    devices, simulator = platform_jobs(*sys.argv[1:])
-    print('devices=' + str(devices).lower())
-    print('simulator=' + str(simulator).lower())
+    if sys.argv[1] == '--mutations':
+        print('matrix=' + json.dumps(mutation_jobs(*sys.argv[2:])))
+    else:
+        devices, simulator = platform_jobs(*sys.argv[1:])
+        print('devices=' + str(devices).lower())
+        print('simulator=' + str(simulator).lower())

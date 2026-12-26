@@ -21,13 +21,19 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ inputs.revision && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  CI_SCRIPTS: ${{ inputs.revision && '.build/automation/.github/scripts' || '.github/scripts' }}
+
 jobs:
-  prior-validation:
-    name: Look for a validated tree
-    # A pull request's run validates the tree that its merge produces. When the
-    # pull request was up to date, the merge commit pushed to main has that tree.
-    if: github.event_name != 'pull_request' || github.event.action != 'closed'
-    runs-on: >-
+  select:
+    name: Select suites
+    if: inputs.revision != '' || github.event_name != 'pull_request' || github.event.action != 'closed'
+    runs-on: &checks >-
       ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'ubuntu-24.04' }}
     timeout-minutes: 5
@@ -35,54 +41,9 @@ jobs:
       actions: read
       contents: read
     outputs:
-      validated: ${{ steps.lookup.outputs.validated }}
-    steps:
-      - name: Find the pull request run that validated this tree
-        id: lookup
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          # Any failed lookup leaves the tree unvalidated, so every job runs.
-          task_validated=false
-          if [[ "$EVENT_NAME" == push ]]; then
-            api() {
-              curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/$1"
-            }
-            task_commit=$(api "git/commits/$GITHUB_SHA" | jq -r \
-              '"\(.tree.sha) \(.parents[1].sha // "")"' || true)
-            read -r task_tree task_head <<< "$task_commit" || true
-            task_run=
-            if [[ -n "$task_tree" && -n "$task_head" ]]; then
-              # A run names the tree itself, so the record counts only from a
-              # run for the commit that this merge brought in: a pull request
-              # cannot vouch for a tree that its own merge did not produce.
-              task_run=$(api "actions/artifacts?name=ci-validated-tree-$task_tree" | jq -r \
-                '.artifacts[] | select(.expired == false and .workflow_run.repository_id == .workflow_run.head_repository_id) | "\(.workflow_run.head_sha) \(.workflow_run.id)"' \
-                | awk -v head="$task_head" '$1 == head { print $2; exit }' || true)
-            fi
-            if [[ -n "$task_run" ]]; then
-              task_state=$(api "actions/runs/$task_run" | jq -r \
-                '"\(.event) \(.conclusion) \(.path)"' || true)
-              if [[ "$task_state" == "pull_request success .github/workflows/ci.yml" ]]; then
-                task_validated=true
-                echo "Run $task_run validated tree $task_tree."
-              fi
-            fi
-          fi
-          echo "validated=$task_validated" >> "$GITHUB_OUTPUT"
-
-  release-tests:
-    name: Release and CI automation tests
-    if: github.event_name != 'pull_request' || github.event.action != 'closed'
-    runs-on: >-
-      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
-    timeout-minutes: 5
-    outputs:
-      devices: ${{ steps.coverage.outputs.devices }}
-      simulator: ${{ steps.coverage.outputs.simulator }}
+      macos: ${{ steps.lookup.outputs.validated != 'true' }}
+      devices: ${{ steps.lookup.outputs.validated != 'true' && steps.selection.outputs.devices != 'false' }}
+      ios: ${{ steps.lookup.outputs.validated != 'true' && steps.selection.outputs.simulator != 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,239 +51,125 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.sha || github.workflow_sha }}
           fetch-depth: 2
           persist-credentials: false
-      - name: Select pull request coverage
-        id: coverage
+      - name: Check for a validated merge tree
+        id: lookup
+        if: github.event_name == 'push' && !inputs.revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-validation.sh
+      - name: Select suites affected by the changes
+        id: selection
         if: github.event_name == 'pull_request' && !inputs.revision
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/ci_platforms.py "$BASE_SHA" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-      - run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+        run: python3 .github/scripts/select-suites.py "$BASE_SHA" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - name: Check suite selection
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/test_select_suites.py
+      - name: Test CI and release automation
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
-  runtime-tests:
-    name: Runtime and compiler codegen (Xcode 27)
-    needs: prior-validation
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' }}
-    runs-on: >-
+  macos:
+    name: macOS / ${{ matrix.name }}
+    needs: select
+    if: ${{ !cancelled() && needs.select.result != 'skipped' && needs.select.outputs.macos != 'false' }}
+    runs-on: &xcode >-
       ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'xcode-27' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {suite: runtime, name: Runtime and codegen, timeout: 30}
+          - {suite: consumer, name: Consumers, timeout: 40}
+          - {suite: api, name: Public API, timeout: 40}
+    env:
+      TEST_PLATFORM: macos
+      TEST_SUITE: ${{ matrix.suite }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
           fetch-depth: 2
+      # Older release targets do not contain the workflow's scripts.
+      - &automation
+        name: Check out the release workflow's scripts
+        if: inputs.revision != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .build/automation
+          sparse-checkout: .github/scripts
+          persist-credentials: false
       - &select-xcode
         name: Select Xcode
+        run: bash "$CI_SCRIPTS/select-xcode.sh"
+      - name: Check whitespace and manifest
+        if: matrix.suite == 'api'
         run: |
-          # The hosted image can lag behind Xcode releases.
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            DEVELOPER_DIR="$(xcode-select -p)"
-          else
-            version=27.3
-            if [[ ! -d "/Applications/Xcode_${version}.app/Contents/Developer" ]]; then
-              echo "::notice::Xcode 27.3 is unavailable on this runner. Using 27.2."
-              version=27.2
-            fi
-            DEVELOPER_DIR="/Applications/Xcode_${version}.app/Contents/Developer"
-          fi
-          export DEVELOPER_DIR
-          version="$(xcodebuild -version | awk '/^Xcode / { print $2 }')"
-          {
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR"
-            echo "XCODE_VERSION=$version"
-            echo "ABI_TEST_BUILD_DIR=$RUNNER_TEMP/DerivedData"
-            echo "ABI_CONSUMER_BUILD_DIR=$RUNNER_TEMP/NativeConsumer"
-          } >> "$GITHUB_ENV"
-          xcodebuild -version
-          xcrun swift --version
-      - name: Test Core and Runtime on macOS
-        if: ${{ !cancelled() }}
+          git diff --check HEAD^ HEAD
+          xcrun swift package dump-package
+      - name: Run ${{ matrix.name }} tests
+        if: ${{ !cancelled() && (matrix.suite != 'api' || hashFiles('Sources/ABIBridgeRuntime/*.swift') != '') }}
         timeout-minutes: 25
-        run: |
-          if [[ -d Sources/ABIBridgeRuntime ]]; then
-            bash scripts/test-package.sh runtime
-          else
-            # Older release targets keep their original package suite.
-            xcodebuild test -scheme ABIBridge \
-              -destination 'platform=macOS,arch=arm64' \
-              -derivedDataPath "$ABI_TEST_BUILD_DIR"
-          fi
+        run: exec bash "$CI_SCRIPTS/run-tests.sh"
       - name: Check Swift compiler codegen
-        # Release targets can predate the codegen runner.
-        if: ${{ !cancelled() && hashFiles('scripts/test-codegen.sh') != '' }}
+        if: ${{ !cancelled() && matrix.suite == 'runtime' && hashFiles('scripts/test-codegen.sh') != '' }}
         timeout-minutes: 20
         run: bash scripts/test-codegen.sh
-      - name: Preserve failed test diagnostics
-        if: always() && (failure() || cancelled())
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: runtime-tests-xcode-${{ env.XCODE_VERSION }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/DerivedData/Logs/Test
-          if-no-files-found: warn
-          retention-days: 7
-
-  consumer-tests:
-    name: Consumers (Xcode 27)
-    needs: prior-validation
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' }}
-    runs-on: >-
-      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'xcode-27' }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.revision || github.sha }}
-          persist-credentials: false
-          fetch-depth: 2
-      - *select-xcode
-      - name: Test public compiler boundaries and optimized native linkage
-        if: ${{ !cancelled() }}
-        timeout-minutes: 25
-        run: |
-          if [[ -d Sources/ABIBridgeRuntime ]]; then
-            bash scripts/test-native-consumer.sh focused
-          else
-            bash scripts/test-native-consumer.sh
-          fi
       - name: Test SwiftUI public consumer
-        if: ${{ !cancelled() && hashFiles('Sources/ABIBridgeRuntime/*.swift') != '' }}
+        if: ${{ !cancelled() && matrix.suite == 'consumer' && hashFiles('Sources/ABIBridgeRuntime/*.swift') != '' }}
         timeout-minutes: 10
         run: bash scripts/test-native-consumer.sh swiftui
       - name: Preserve failed test diagnostics
         if: always() && (failure() || cancelled())
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: consumer-tests-xcode-${{ env.XCODE_VERSION }}-${{ github.run_attempt }}
+          name: ${{ matrix.suite }}-tests-xcode-${{ env.XCODE_VERSION }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/DerivedData/Logs/Test
           if-no-files-found: warn
           retention-days: 7
 
-  public-api-tests:
-    name: Public API (Xcode 27)
-    needs: prior-validation
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' }}
-    runs-on: >-
-      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'xcode-27' }}
+  devices:
+    name: Device SDKs / ${{ matrix.platforms }}
+    needs: select
+    if: ${{ !cancelled() && needs.select.result != 'skipped' && needs.select.outputs.devices != 'false' }}
+    runs-on: *xcode
     timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.revision || github.sha }}
-          persist-credentials: false
-          fetch-depth: 2
-      - *select-xcode
-      - name: Check whitespace and manifest
-        run: |
-          git diff --check HEAD^ HEAD
-          xcrun swift package dump-package
-      - name: Test public API behavior
-        if: ${{ !cancelled() && hashFiles('Sources/ABIBridgeRuntime/*.swift') != '' }}
-        timeout-minutes: 25
-        env:
-          ABI_TEST_PARALLEL_API: '1'
-        # Most of this suite's time is symbol lookup in ABIBridge itself, which
-        # takes about twice as long unoptimized. The configuration stays Debug,
-        # so testability and DEBUG-only hooks remain.
-        run: |
-          bash scripts/test-package.sh api \
-            SWIFT_OPTIMIZATION_LEVEL=-O GCC_OPTIMIZATION_LEVEL=s
-      - name: Preserve failed test diagnostics
-        if: always() && (failure() || cancelled())
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: api-tests-xcode-${{ env.XCODE_VERSION }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/DerivedData/Logs/Test
-          if-no-files-found: warn
-          retention-days: 7
-
-  platform-builds:
-    name: Apple device SDK builds (${{ matrix.platforms }}, Xcode 27)
-    needs: [prior-validation, release-tests]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' && needs.release-tests.outputs.devices != 'false' }}
-    runs-on: >-
-      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'xcode-27' }}
-    timeout-minutes: 40
-    env:
-      ABI_DEVICE_PLATFORMS: ${{ matrix.platforms }}
     strategy:
       fail-fast: false
       matrix:
         platforms: [iOS tvOS, visionOS watchOS]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.revision || github.sha }}
-          persist-credentials: false
+      - *checkout
+      - *automation
       - *select-xcode
       - name: Build Apple platforms
-        if: ${{ !cancelled() }}
         timeout-minutes: 35
-        run: |
-          task_status=0
-          read -r -a task_platforms <<< "$ABI_DEVICE_PLATFORMS"
-          # Keep both SDK schemes uninstrumented so their dependencies can be reused.
-          for task_platform in "${task_platforms[@]}"; do
-            task_settings=(CODE_SIGNING_ALLOWED=NO ENABLE_CODE_COVERAGE=NO)
-            if [[ "$task_platform" == watchOS ]]; then
-              # Older release revisions can still support arm64_32.
-              task_watchos=$(xcrun swift package dump-package | jq -er '.platforms[] | select(.platformName == "watchos") | .version')
-              task_settings+=("WATCHOS_DEPLOYMENT_TARGET=$task_watchos")
-            fi
-            echo "::group::Build $task_platform"
-            if ! xcodebuild build -scheme ABIBridge \
-              -destination "generic/platform=$task_platform" \
-              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-              "${task_settings[@]}"; then
-              task_status=1
-            fi
-            if [[ "$task_platform" == iOS ]]; then
-              if ! ABI_VALIDATION_BUILD_DIR="$RUNNER_TEMP/DerivedData" \
-                bash scripts/build-device-validation.sh arm64 CODE_SIGNING_ALLOWED=NO; then
-                task_status=1
-              fi
-            fi
-            # Release targets can predate the optional SwiftUI product.
-            if compgen -G 'Sources/ABIBridgeSwiftUI/*.swift' > /dev/null; then
-              if ! xcodebuild build -scheme ABIBridgeSwiftUI \
-                -destination "generic/platform=$task_platform" \
-                -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-                "${task_settings[@]}"; then
-                task_status=1
-              fi
-            fi
-            echo "::endgroup::"
-          done
-          exit "$task_status"
+        env:
+          ABI_DEVICE_PLATFORMS: ${{ matrix.platforms }}
+        run: exec bash "$CI_SCRIPTS/build-platforms.sh"
 
-  simulator-tests:
-    name: iOS Simulator (Xcode 27)
-    needs: [prior-validation, release-tests]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'closed') && needs.prior-validation.outputs.validated != 'true' && needs.release-tests.outputs.simulator != 'false' }}
-    runs-on: >-
-      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'xcode-27' }}
+  ios:
+    name: iOS Simulator / Runtime
+    needs: select
+    if: ${{ !cancelled() && needs.select.result != 'skipped' && needs.select.outputs.ios != 'false' }}
+    runs-on: *xcode
     timeout-minutes: 40
+    env:
+      TEST_PLATFORM: ios
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.revision || github.sha }}
-          persist-credentials: false
+      - *checkout
+      - *automation
       - *select-xcode
       - name: Test Core and Runtime on iOS Simulator
-        if: ${{ !cancelled() && hashFiles('scripts/test-simulators.py') != '' }}
+        if: hashFiles('scripts/test-simulators.py') != ''
         timeout-minutes: 35
-        run: |
-          task_options=()
-          if [[ -d Sources/ABIBridgeRuntime ]]; then
-            task_options+=(--scheme ABIBridgeRuntime --skip-swiftui-build)
-          fi
-          python3 scripts/test-simulators.py --platforms iOS \
-            --build-dir "$RUNNER_TEMP/DerivedData" \
-            --result-dir "$RUNNER_TEMP/SimulatorResults" "${task_options[@]}"
+        run: exec bash "$CI_SCRIPTS/run-tests.sh"
       - name: Clean up interrupted Simulator tests
         if: always()
         run: |
@@ -342,21 +189,14 @@ jobs:
 
   validated-tree:
     name: Record the validated tree
-    needs: [prior-validation, release-tests, runtime-tests, consumer-tests, public-api-tests, platform-builds, simulator-tests]
-    # An intentional platform skip still validates the PR. Never publish
-    # a record if a required job failed, was cancelled, or did not run.
+    needs: [select, macos, devices, ios]
+    # Require each selected job to pass, including every matrix entry.
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' &&
-          needs.prior-validation.result == 'success' && needs.release-tests.result == 'success' &&
-          needs.runtime-tests.result == 'success' && needs.consumer-tests.result == 'success' &&
-          needs.public-api-tests.result == 'success' &&
-          (needs.platform-builds.result == 'success' ||
-           (needs.release-tests.outputs.devices == 'false' && needs.platform-builds.result == 'skipped')) &&
-          (needs.simulator-tests.result == 'success' ||
-           (needs.release-tests.outputs.simulator == 'false' && needs.simulator-tests.result == 'skipped')) }}
-    runs-on: >-
-      ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
-          'xcode-runnerkit-public' || 'ubuntu-24.04' }}
+      ${{ !cancelled() && github.event_name == 'pull_request' && !inputs.revision &&
+          needs.select.result == 'success' && needs.macos.result == 'success' &&
+          needs.devices.result == (needs.select.outputs.devices == 'false' && 'skipped' || 'success') &&
+          needs.ios.result == (needs.select.outputs.ios == 'false' && 'skipped' || 'success') }}
+    runs-on: *checks
     timeout-minutes: 5
     steps:
       - name: Name the tree this run validated
