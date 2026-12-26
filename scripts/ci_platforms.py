@@ -20,6 +20,9 @@ def platform_jobs(base, head):
         if path.startswith(('Docs/', 'Sources/ABIBridge/ABIBridge.docc/',
                             'Sources/ABIBridgeSwiftUI/ABIBridgeSwiftUI.docc/')):
             continue
+        # This script runs only in the macOS consumer job.
+        if path == 'scripts/test-native-consumer.sh':
+            continue
         if path.endswith('.swift') and path.startswith((
             'Tests/ABIBridgeTests/', 'Tests/ABIBridgeLocalTests/', 'Tests/NativeConsumer/Sources/',
             'Tools/RuntimeBenchmarks/Sources/',
@@ -32,7 +35,7 @@ def platform_jobs(base, head):
         elif path.endswith('.swift') and path.startswith(('Tests/ABIBridgeCoreTests/', 'Tests/ABIBridgeRuntimeTests/')):
             simulator = True
         else:
-            # Core, Runtime, shared fixtures, package and CI changes, unknown paths.
+            # Core, Runtime, shared fixtures, package, shared CI and unknown paths.
             return True, True
     return devices, simulator
 

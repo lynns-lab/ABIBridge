@@ -34,8 +34,10 @@ class PlatformCoverageTests(unittest.TestCase):
 
     def test_docs_and_host_tests_only_use_macos(self):
         base = self.tree({'README.md': 'guide'})
-        head = self.tree({'Tests/ABIBridgeTests/LookupTests.swift': 'test'})
-        self.assertEqual(self.coverage(base, head), 'devices=false\nsimulator=false')
+        for path in ('Tests/ABIBridgeTests/LookupTests.swift', 'scripts/test-native-consumer.sh'):
+            with self.subTest(path=path):
+                head = self.tree({path: 'test'})
+                self.assertEqual(self.coverage(base, head), 'devices=false\nsimulator=false')
 
     def test_public_modules_need_device_builds_even_without_import_changes(self):
         for path in ('Sources/ABIBridge/ABIRuntime.swift', 'Sources/ABIBridgeSwiftUI/NativeSwiftView.swift'):

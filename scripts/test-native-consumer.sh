@@ -58,8 +58,6 @@ xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
 xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
     --scratch-path "$task_build" ObjCXXInspectionConsumer "$task_fixture/libFixture.dylib"
 xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
-    --scratch-path "$task_build" -c release CInspectionConsumer "$task_fixture/libFixture.dylib"
-xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
     --scratch-path "$task_build" SwiftFunctionConsumer "$task_fixture/libSwiftFixture.dylib" "$task_fixture/libSwiftExtensionFixture.dylib"
 
 for task_objc_consumer in ObjCImplementationConsumer MRCImplementationConsumer; do
@@ -75,6 +73,9 @@ for task_configuration in debug release; do
             -c "$task_configuration" "$task_hook_consumer" "$task_fixture/libImportedCaller.dylib"
     done
 done
+
+xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
+    --scratch-path "$task_build" -c release CInspectionConsumer "$task_fixture/libFixture.dylib"
 
 if [[ "$task_mode" == focused ]]; then exit; fi
 
