@@ -105,10 +105,13 @@ class IdleMutationTests(unittest.TestCase):
                 for i, name in [(4, 'Idle mutations (api)'), (3, 'Idle mutations (runtime)'),
                                 (2, 'Swift mutation testing'), (1, 'Idle mutations (api)')]]
         with patch.object(idle_mutations, 'download', side_effect=[
-                json.dumps({'workflow_runs': runs}), json.dumps({'artifacts': [{'id': 7, 'expired': False}]}),
+                json.dumps({'workflow_runs': runs}),
+                json.dumps({'jobs': [dict(name='Mutation report (api)', conclusion='success', run_attempt=1),
+                                     dict(name='Mutation report (runtime)', conclusion='success', run_attempt=2)]}),
+                json.dumps({'artifacts': [{'id': 7, 'expired': False}]}),
                 archive.getvalue()]) as download:
             previous = idle_mutations.previous_report('api', 'main', 4, 42)
-        self.assertEqual(download.call_args_list[1].args, ('runs/1/artifacts?name=mutations-api-2',))
+        self.assertEqual(download.call_args_list[2].args, ('runs/1/artifacts?name=mutations-api-1',))
         self.assertEqual(idle_mutations.selection(previous, []), ['--shard', '1/256'])
 
     def test_continue_only_pending_keys_that_still_exist(self):

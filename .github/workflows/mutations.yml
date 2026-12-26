@@ -109,9 +109,10 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SCOPE: ${{ inputs.scope || needs.select.outputs.shard }}
+          IDLE: ${{ inputs.scope == 'idle' }}
         run: |
           budget=45m
-          if [[ "$SCOPE" == idle ]]; then
+          if [[ "$IDLE" == true ]]; then
             budget=20m
             selection=()
             while IFS= read -r -d '' arg; do selection+=("$arg"); done < "$RUNNER_TEMP/selection"

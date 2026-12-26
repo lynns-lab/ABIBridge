@@ -20,7 +20,7 @@ def download(path):
 def previous_report(profile, branch, current, repository):
     page = 1
     while True:
-        query = urlencode(dict(branch=branch, status='success', per_page=100, page=page))
+        query = urlencode(dict(branch=branch, status='completed', per_page=100, page=page))
         runs = json.loads(download('workflows/mutations.yml/runs?' + query))['workflow_runs']
         for run in runs:
             if run['id'] >= current or (run.get('head_repository') or {}).get('id') != repository:
@@ -29,7 +29,21 @@ def previous_report(profile, branch, current, repository):
                 run['event'] == 'workflow_dispatch' and run['display_title'] == f'Idle mutations ({profile})'
             ):
                 continue
-            name = f"mutations-{profile}-{run['run_attempt']}"
+            # Rerunning failed jobs leaves successful siblings on their original attempt.
+            attempt = None
+            job_page = 1
+            while True:
+                jobs = json.loads(download(
+                    f"runs/{run['id']}/jobs?filter=all&per_page=100&page={job_page}"))['jobs']
+                for job in jobs:
+                    if job['name'] == f'Mutation report ({profile})' and job['conclusion'] == 'success':
+                        attempt = max(attempt or 0, job['run_attempt'])
+                if len(jobs) < 100:
+                    break
+                job_page += 1
+            if attempt is None:
+                continue
+            name = f'mutations-{profile}-{attempt}'
             artifacts = json.loads(download(f"runs/{run['id']}/artifacts?name={name}"))['artifacts']
             if not artifacts or artifacts[0]['expired']:
                 print(f"::warning::Run {run['id']} has no retained {name} report. Starting a new rotation.",
