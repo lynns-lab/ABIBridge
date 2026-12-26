@@ -175,6 +175,7 @@ Replace `iOS` with `visionOS`, `watchOS`, or `tvOS` as needed. For watchOS, add 
 Check changes to workflows or their Python helpers without creating GitHub resources:
 
 ```sh
+python3 .github/scripts/test_select_suites.py
 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 actionlint -ignore '^label "xcode-27" is unknown\.'
 ```

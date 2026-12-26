@@ -1,10 +1,9 @@
 """Exercise coverage selection with real Git trees, including deleted paths."""
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-
-import ci_platforms
 
 
 class PlatformCoverageTests(unittest.TestCase):
@@ -26,11 +25,29 @@ class PlatformCoverageTests(unittest.TestCase):
             self.git('add', '--', name)
         return self.git('write-tree')
 
-    def coverage(self, base, head):
+    def coverage(self, *args):
         return subprocess.run(
-            ['python3', str(Path(ci_platforms.__file__).resolve()), base, head],
+            ['python3', str(Path(__file__).with_name('select-suites.py').resolve()), *args],
             cwd=self.repo, capture_output=True, text=True, check=True,
         ).stdout.strip()
+
+    def mutations(self, profile, *revisions):
+        output = self.coverage('--mutations', profile, *revisions)
+        return json.loads(output.removeprefix('matrix='))
+
+    def test_mutations_select_only_changed_sources_linked_by_each_scheme(self):
+        runtime = 'Sources/ABIBridgeRuntime/Lookup/Name With Spaces.swift'
+        api = 'Sources/ABIBridge/API.swift'
+        view = 'Sources/ABIBridgeSwiftUI/View.swift'
+        base = self.tree({view: 'view', 'Sources/ABIBridge/Deleted.swift': 'old'})
+        head = self.tree({view: 'view', api: 'api', runtime: 'runtime', 'Tests/Test.swift': 'test'})
+        self.assertEqual(self.mutations('', base, head), [
+            {'profile': 'runtime', 'files': [runtime]},
+            {'profile': 'api', 'files': [api, runtime]},
+        ])
+        self.assertEqual(self.mutations('', head, head), [])
+        self.assertEqual(self.mutations('swiftui'), [{'profile': 'swiftui', 'files': [view]}])
+        self.assertEqual([job['profile'] for job in self.mutations('')], ['runtime', 'api', 'swiftui'])
 
     def test_docs_and_host_tests_only_use_macos(self):
         base = self.tree({'README.md': 'guide'})
@@ -71,3 +88,7 @@ class PlatformCoverageTests(unittest.TestCase):
 
     def test_missing_base_needs_all_jobs(self):
         self.assertEqual(self.coverage('missing', self.tree({})), 'devices=true\nsimulator=true')
+
+
+if __name__ == '__main__':
+    unittest.main()
