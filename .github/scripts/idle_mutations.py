@@ -20,7 +20,7 @@ def download(path):
 def previous_report(profile, branch, current, repository):
     page = 1
     while True:
-        query = urlencode(dict(branch=branch, status='completed', per_page=100, page=page))
+        query = urlencode(dict(branch=branch, per_page=100, page=page))
         runs = json.loads(download('workflows/mutations.yml/runs?' + query))['workflow_runs']
         for run in runs:
             if run['id'] >= current or (run.get('head_repository') or {}).get('id') != repository:

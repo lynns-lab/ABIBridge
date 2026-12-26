@@ -111,6 +111,7 @@ class IdleMutationTests(unittest.TestCase):
                 json.dumps({'artifacts': [{'id': 7, 'expired': False}]}),
                 archive.getvalue()]) as download:
             previous = idle_mutations.previous_report('api', 'main', 4, 42)
+        self.assertNotIn('status=', download.call_args_list[0].args[0])
         self.assertEqual(download.call_args_list[2].args, ('runs/1/artifacts?name=mutations-api-1',))
         self.assertEqual(idle_mutations.selection(previous, []), ['--shard', '1/256'])
 
