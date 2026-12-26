@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mutations-${{ inputs.scope == 'idle' && format('idle-{0}-{1}', github.ref, inputs.profile) || github.event.pull_request.number || github.run_id }}
+  group: mutations-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -71,6 +71,11 @@ jobs:
 
   mutations:
     needs: select
+    concurrency:
+      group: >-
+        mutations-${{ matrix.profile }}-${{ (github.event_name == 'schedule' || inputs.scope == 'idle') &&
+        github.ref || github.run_id }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
