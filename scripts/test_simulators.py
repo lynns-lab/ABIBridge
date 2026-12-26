@@ -1,6 +1,7 @@
 """Lifecycle and failure coverage for the Simulator validation helper."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ def runtime(version):
             'supportedDeviceTypes': [{'productFamily': 'iPhone', 'identifier': 'iphone', 'name': 'iPhone'}]}
 
 
+@patch.dict(os.environ, XCODE_RUNNER_SIMULATOR_TEMPLATES='')
 class SimulatorTests(unittest.TestCase):
     def test_matching_sdk_is_preferred_to_a_newer_installed_runtime(self):
         selected, _ = simulators.select_runtime([runtime('27.0'), runtime('26.5')], 'iOS', '26.5')
@@ -81,8 +83,11 @@ class SimulatorTests(unittest.TestCase):
                 return json.dumps({'runtimes': [runtime('27.0')]})
             if '--show-sdk-version' in args:
                 return '27.0'
-            if 'create' in args:
-                return 'owned-device'
+            if 'create-simulator' in args or 'create' in args:
+                self.assertEqual(args[:3], ('/Applications/XcodeHomeRunner.app/Contents/Helpers/xcode-runner',
+                                            'pool', 'create-simulator'))
+                self.assertEqual(args[-2:], ('iphone', 'runtime-27.0'))
+                return 'owned-device\n'
             return json.dumps({'devices': {'runtime': [
                 {'udid': 'owned-device', 'state': 'Shutdown'}]}})
 
@@ -91,16 +96,18 @@ class SimulatorTests(unittest.TestCase):
             source = root / 'Sources/ABIBridgeSwiftUI'
             source.mkdir(parents=True)
             (source / 'View.swift').touch()
-            with patch.object(simulators, 'output', side_effect=output), \
+            arguments = ['test-simulators.py', '--source-root', str(root), '--platforms', 'iOS',
+                         '--scheme', 'ABIBridgeRuntime', '--skip-swiftui-build',
+                         '--collect-test-diagnostics', 'on-failure']
+            with patch.dict(os.environ, XCODE_RUNNER_SIMULATOR_TEMPLATES='/templates'), \
+                    patch.object(simulators.sys, 'argv', arguments), \
+                    patch.object(simulators, 'output', side_effect=output), \
                     patch.object(simulators.subprocess, 'run') as run:
-                failures = simulators.run_platform(
-                    'iOS', root, root / 'build', root / 'results', 10,
-                    scheme='ABIBridgeRuntime', build_swiftui=False,
-                    collect_test_diagnostics='on-failure')
-        self.assertEqual(failures, [])
+                self.assertEqual(simulators.main(), 0)
         commands = [call.args[0] for call in run.call_args_list]
         builds = [command for command in commands if command[0] == 'xcodebuild']
         self.assertEqual(len(builds), 2)
+        self.assertEqual(builds[0][builds[0].index('-workspace') + 1], str(root.resolve() / 'ABIBridge.xcworkspace'))
         self.assertIn('ABIBridgeRuntime', builds[0])
         self.assertNotIn('ABIBridgeSwiftUI', builds[0])
         self.assertEqual(builds[1][builds[1].index('-collect-test-diagnostics') + 1], 'on-failure')
