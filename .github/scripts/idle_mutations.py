@@ -23,7 +23,7 @@ def previous_report(profile, branch, current, repository):
         query = urlencode(dict(branch=branch, per_page=100, page=page))
         runs = json.loads(download('workflows/mutations.yml/runs?' + query))['workflow_runs']
         for run in runs:
-            if run['id'] >= current or (run.get('head_repository') or {}).get('id') != repository:
+            if run['id'] == current or (run.get('head_repository') or {}).get('id') != repository:
                 continue
             if run['event'] != 'schedule' and not (
                 run['event'] == 'workflow_dispatch' and run['display_title'] == f'Idle mutations ({profile})'
@@ -43,6 +43,11 @@ def previous_report(profile, branch, current, repository):
                 job_page += 1
             if attempt is None:
                 continue
+            if run['id'] > current:
+                print(f"::notice::Run {run['id']} already advanced {profile}.", file=sys.stderr)
+                with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                    print('superseded=true', file=output)
+                sys.exit(0)
             name = f'mutations-{profile}-{attempt}'
             artifacts = json.loads(download(f"runs/{run['id']}/artifacts?name={name}"))['artifacts']
             if not artifacts or artifacts[0]['expired']:

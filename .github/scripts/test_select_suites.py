@@ -115,6 +115,19 @@ class IdleMutationTests(unittest.TestCase):
         self.assertEqual(download.call_args_list[2].args, ('runs/1/artifacts?name=mutations-api-1',))
         self.assertEqual(idle_mutations.selection(previous, []), ['--shard', '1/256'])
 
+    def test_late_start_does_not_repeat_a_newer_successful_run(self):
+        run = dict(id=102, event='workflow_dispatch', display_title='Idle mutations (api)', head_repository={'id': 42})
+        job = dict(name='Mutation report (api)', conclusion='success', run_attempt=1)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'output'
+            with patch.dict('os.environ', GITHUB_OUTPUT=str(output)), patch.object(
+                    idle_mutations, 'download', side_effect=[json.dumps({'workflow_runs': [run]}),
+                                                            json.dumps({'jobs': [job]})]):
+                with self.assertRaises(SystemExit) as exit:
+                    idle_mutations.previous_report('api', 'main', 101, 42)
+            self.assertEqual(exit.exception.code, 0)
+            self.assertEqual(output.read_text(), 'superseded=true\n')
+
     def test_continue_only_pending_keys_that_still_exist(self):
         report = {'shard': {'index': 78, 'count': 256}, 'pendingKeys': ['removed', 'pending']}
         listing = {'files': [{'mutants': [{'key': 'done'}, {'key': 'pending'}]}]}
