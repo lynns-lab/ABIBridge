@@ -88,11 +88,11 @@ The Swift mutation testing workflow uses [xcmutate 0.22.0](https://github.com/Ry
 | `api` | ABIBridge and ABIBridgeRuntime | ABIBridge |
 | `swiftui` | ABIBridgeSwiftUI | ArchitectureValidation |
 
-Check both reports for a Runtime change. A public API test can catch a mutation that the lower-level tests miss. `Survived` means the selected tests executed the change and still passed. `NotReached` means none reached it. Check whether a caller can observe the difference before adding a test. The workflow gives each profile 45 minutes and lists unfinished mutations in `pendingKeys` in the profile's `mutation.json` artifact.
+Check both reports for a Runtime change. A public API test can catch a mutation that the lower-level tests miss. `Survived` means the selected tests executed the change and still passed. `NotReached` means none reached it. Check whether a caller can observe the difference before adding a test. Pull requests and manual key or shard checks give each profile 45 minutes. The `pendingKeys` array in each `mutation.json` artifact lists unfinished mutations.
 
-At 18:23 UTC each day the workflow selects one of 256 groups of mutations across existing sources. xcmutate assigns each mutation to a shard by its stable key. The workflow uses the UTC date when GitHub created the run, so retries use the same shard. Each report covers its own revision and shard.
+The coordinator submits automatic checks between 02:00 and 08:00 Japan time after all runners have been quiet for ten minutes. It runs one profile at a time and can repeat the rotation in the same window. A new build or test delays the next dispatch. xcmutate assigns each mutation to one of 256 shards by its stable key.
 
-To repeat a finding on GitHub, select **Actions → Swift mutation testing → Run workflow**, choose the branch and profile, and paste the mutation key or shard (for example, `42/256`) into **scope**. Leave it blank for today's shard. Use the same profile and key before and after adding a test. The unmodified code should pass and the mutation should change to `Killed`.
+To repeat a finding on GitHub, select **Actions → Swift mutation testing → Run workflow**, choose the branch and profile, and paste the mutation key or shard (for example, `42/256`) into **scope**. Leave it blank for the shard selected by the run's original UTC date. Use the same profile and key before and after adding a test. The unmodified code should pass and the mutation should change to `Killed`.
 
 Choose `idle` as the scope to continue automatic checks on the selected branch. Each profile uses its last successful scheduled or idle report. It retries the remaining keys that still exist, then advances one shard per dispatch. An idle run has a 20-minute budget. If the last report expired, the next run warns and starts at shard 1. Manual keys and explicit shards do not advance this rotation.
 
@@ -103,6 +103,25 @@ xcmutate run --profile runtime --only '<key>'
 ```
 
 To examine a file locally, use `xcmutate list --keys Sources/ABIBridgeRuntime/SwiftFormalSyntax.swift`. The profiles use separate test processes for each mutation because fixtures load and unload libraries. The `api` profile uses the same optimization settings as CI.
+
+#### Manage automatic mutation checks
+
+An administrator can open **Runners → Idle Jobs** on the [XcodeHomeCloud coordinator](https://github.com/lynns-lab/XcodeHomeCloud/blob/main/Documentation/NativeHost.md#run-workflows-during-quiet-hours). Select this public repository and register `mutations.yml` on `main` three times with these inputs, in order.
+
+```jsonl
+{"scope":"idle","profile":"api"}
+{"scope":"idle","profile":"runtime"}
+{"scope":"idle","profile":"swiftui"}
+```
+
+Check `xcode-runner host github idle-jobs` for the current run and last result. In **Actions**, compare two successful **Idle mutations** runs for the same profile. The later report should cover the earlier report's remaining keys or the next shard. After shard 256 the rotation returns to 1.
+
+To return to the daily check, remove these three registrations and let any current run finish. Restore the following trigger under `on` in `.github/workflows/mutations.yml` on the default branch. GitHub will request all three profiles at 18:23 UTC each day. This trigger runs independently of pool activity.
+
+```yaml
+  schedule:
+    - cron: '23 18 * * *'
+```
 
 ### Conformance matrix
 
