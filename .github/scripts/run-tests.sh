@@ -6,7 +6,7 @@ if [[ "$TEST_PLATFORM" == ios ]]; then
     if [[ -d Sources/ABIBridgeRuntime ]]; then
         set -- --scheme ABIBridgeRuntime --skip-swiftui-build
     fi
-    exec python3 scripts/test-simulators.py --platforms iOS \
+    exec python3 "${CI_ROOT:-.}/scripts/test-simulators.py" --source-root "$PWD" --platforms iOS \
         --build-dir "$ABI_TEST_BUILD_DIR" --result-dir "$RUNNER_TEMP/SimulatorResults" "$@"
 fi
 

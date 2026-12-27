@@ -2,10 +2,10 @@
 """Run package tests sequentially on isolated Apple Simulators."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 import uuid
 
 PLATFORMS = {
@@ -78,7 +78,10 @@ def run_platform(platform, root, build_dir, result_dir, test_minutes, only_testi
         runtime, kind = select_runtime(runtimes, platform,
                                        output('xcrun', '--sdk', sdk, '--show-sdk-version').strip())
         name = f'ABIBridge-{platform}-{uuid.uuid4().hex[:8]}'
-        device = output('xcrun', 'simctl', 'create', name, kind['identifier'], runtime['identifier']).strip()
+        create = ('xcrun', 'simctl', 'create')
+        if os.environ.get('XCODE_RUNNER_SIMULATOR_TEMPLATES'):
+            create = ('/Applications/XcodeHomeRunner.app/Contents/Helpers/xcode-runner', 'pool', 'create-simulator')
+        device = output(*create, name, kind['identifier'], runtime['identifier']).strip()
         result_dir.mkdir(parents=True, exist_ok=True)
         state_path = result_dir / f'{name}.device.json'
         state_path.write_text(json.dumps({'udid': device, 'runtime': runtime['identifier'], 'created': True}))
@@ -86,20 +89,14 @@ def run_platform(platform, root, build_dir, result_dir, test_minutes, only_testi
         common = ['xcodebuild', '-workspace', str(root / 'ABIBridge.xcworkspace'),
                   '-destination', f'platform={platform} Simulator,id={device}',
                   '-derivedDataPath', str(build_dir), 'WATCHOS_DEPLOYMENT_TARGET=27.0',
-                  'CODE_SIGNING_ALLOWED=NO']
+                  'ARCHS=arm64', 'CODE_SIGNING_ALLOWED=NO']
         try:
-            deadline = time.monotonic() + test_minutes * 60
-            subprocess.run(['xcrun', 'simctl', 'boot', device], check=True, timeout=60)
-            subprocess.run([*common, 'build-for-testing', '-scheme', scheme],
-                           cwd=root, check=True, timeout=max(0, deadline - time.monotonic()))
-            subprocess.run(['xcrun', 'simctl', 'bootstatus', device, '-b'], check=True,
-                           timeout=min(300, max(0, deadline - time.monotonic())))
-            subprocess.run([*common, 'test-without-building', '-scheme', scheme,
+            subprocess.run([*common, 'test', '-scheme', scheme,
                             '-parallel-testing-enabled', 'NO',
                             '-collect-test-diagnostics', collect_test_diagnostics,
                             '-resultBundlePath', str(result_dir / f'{name}.xcresult'),
                             *[f'-only-testing:{selection}' for selection in only_testing]],
-                           cwd=root, check=True, timeout=max(0, deadline - time.monotonic()))
+                           cwd=root, check=True, timeout=test_minutes * 60)
         except Exception as error:
             failures.append(f'{platform} tests: {error}')
         if build_swiftui and any((root / 'Sources/ABIBridgeSwiftUI').glob('*.swift')):
@@ -117,11 +114,12 @@ def run_platform(platform, root, build_dir, result_dir, test_minutes, only_testi
 
 
 def main():
-    root = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source-root', type=Path, default=Path(__file__).resolve().parent.parent,
+                        help='Checkout containing ABIBridge.xcworkspace')
     parser.add_argument('--platforms', nargs='+', choices=PLATFORMS, default=list(PLATFORMS))
-    parser.add_argument('--build-dir', type=Path, default=root / '.build/simulator-tests')
-    parser.add_argument('--result-dir', type=Path, default=root / '.build/simulator-results')
+    parser.add_argument('--build-dir', type=Path)
+    parser.add_argument('--result-dir', type=Path)
     parser.add_argument('--test-minutes', type=int, default=25)
     parser.add_argument('--only-testing', action='append', default=[])
     parser.add_argument('--scheme', default='ABIBridge')
@@ -130,12 +128,15 @@ def main():
                         default='never', help='Collect verbose failure diagnostics such as sysdiagnose')
     parser.add_argument('--cleanup', action='store_true', help='Clean up devices left by an interrupted run')
     args = parser.parse_args()
-    args.result_dir.mkdir(parents=True, exist_ok=True)
-    failures = cleanup_saved_devices(args.result_dir) if args.cleanup else []
+    root = args.source_root.resolve()
+    build_dir = args.build_dir or root / '.build/simulator-tests'
+    result_dir = args.result_dir or root / '.build/simulator-results'
+    result_dir.mkdir(parents=True, exist_ok=True)
+    failures = cleanup_saved_devices(result_dir) if args.cleanup else []
     if not args.cleanup:
         for platform in args.platforms:
-            failures.extend(run_platform(platform, root, args.build_dir.resolve(),
-                                         args.result_dir.resolve(), args.test_minutes, args.only_testing,
+            failures.extend(run_platform(platform, root, build_dir.resolve(),
+                                         result_dir.resolve(), args.test_minutes, args.only_testing,
                                          args.scheme, not args.skip_swiftui_build, args.collect_test_diagnostics))
     for failure in failures:
         print(failure, file=sys.stderr)
