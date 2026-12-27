@@ -114,9 +114,9 @@ An administrator can open **Runners → Idle Jobs** on the [XcodeHomeCloud coord
 {"scope":"idle","profile":"swiftui"}
 ```
 
-Check `xcode-runner host github idle-jobs` for the current run and last result. In **Actions**, compare two successful **Idle mutations** runs for the same profile. The later report should cover the earlier report's remaining keys or the next shard. After shard 256 the rotation returns to 1.
+Turn on **Run workflows when all runners are quiet**, set the window to 02:00–08:00 JST and the quiet period to 10 minutes, then choose **Save**. Check `xcode-runner host github idle-jobs` for the current run and last result. In **Actions**, compare two successful **Idle mutations** runs for the same profile. The later report should cover the earlier report's remaining keys or the next shard. After shard 256 the rotation returns to 1.
 
-To return to the daily check, remove these three registrations and let any current run finish. Restore the following trigger under `on` in `.github/workflows/mutations.yml` on the default branch. GitHub will request all three profiles at 18:23 UTC each day. This trigger runs independently of pool activity.
+To return to the daily check, remove these three registrations. If the list is now empty, turn off **Run workflows when all runners are quiet**. Save the schedule and let any current run finish. Restore the following trigger under `on` in `.github/workflows/mutations.yml` on the default branch. GitHub will request all three profiles at 18:23 UTC each day. This trigger runs independently of pool activity.
 
 ```yaml
   schedule:
