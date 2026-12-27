@@ -4,8 +4,6 @@ run-name: ${{ inputs.scope == 'idle' && format('Idle mutations ({0})', inputs.pr
 on:
   pull_request:
     branches: [main]
-  schedule:
-    - cron: '23 18 * * *'
   workflow_dispatch:
     inputs:
       profile:
