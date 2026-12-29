@@ -24,6 +24,8 @@ Native code has exclusive access throughout invocation, including suspension. Du
 
 ## Choose ownership per parameter
 
+Match each wrapper to the native parameter. A wrapper describes how the callee takes its argument and cannot change that convention.
+
 | Signature argument | Native convention |
 | --- | --- |
 | T | Borrowed for ordinary functions/methods; owned for allocating initializers and setters |

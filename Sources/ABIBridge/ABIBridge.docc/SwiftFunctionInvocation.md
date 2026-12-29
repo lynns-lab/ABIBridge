@@ -134,26 +134,41 @@ Invocation can throw bridge errors even when the native signature is nonthrowing
 | ABIBridgeValue | Explicit trivial native layouts representable by NativeType's scalar/structure descriptions |
 | NativeSwiftValue | Owned runtime values whose native type comes from the declaration or generic binding, including supported opaque results; see <doc:SwiftOpaqueResults> |
 | `NativeSwiftValue?` and `NativeSwiftBorrowedValue?` | An Optional of a runtime-only value: nil is the empty case, and a value of the wrapped type is copied into the payload; a result's payload is taken into an owned value. Inout Optionals and Optionals of closures in runtime values are rejected |
-| Arrays, sets, and dictionaries containing `NativeSwiftValue` | Use an array for a set or key-value pairs for a dictionary whose key type you can't import. See the collection rules below. |
+| Collections with runtime-only elements, keys, or values | Use the handle representations below when you can't name the native type. |
 | Ordinary tuples | Labeled or nested fields with their native Swift layouts, runtime value handles, or closure handles; see <doc:SwiftClosureValues> |
 | Ordinary and existential metatypes, including parameterized protocols | Preserve thin values, runtime type metadata, and required witnesses |
 | Void | An empty result or explicit empty-tuple argument |
 | Optionals that keep their Swift storage, including `UInt32?`, `Double?`, and nested optionals | Use the native enum layout, including its tag. See <doc:ExplicitSwiftValues#Describe-Optionals>. |
 | `NativeSwiftClosure<Signature>?` | A null function pointer represents `nil`. Nested optional closures are unsupported. |
 
-For an array or set, use `[E]`. For a dictionary, use `[K: V]` when `K` is the native key type, or `[(key: K, value: V)]` otherwise. Each element, key, or value can use its native type, `NativeSwiftValue`, or `NativeSwiftValue?` for an optional. The bridge checks the types and copies elements in both directions.
-
-Sets and dictionaries return elements in iteration order. On input, the first equal member or key wins, with the last value for a duplicate key. Collections containing runtime value handles cannot be passed as `inout` or nested more deeply, as in `[NativeSwiftValue]?` or `[[NativeSwiftValue]]`. Ordinary Swift collections such as `NativeSwiftInout<[String]>` support writeback.
-
-An optional's payload and tag pass as integer data. For example, `UInt32?` takes one integer register and `Double?` takes two. Where a payload has an unused representation, as in `Bool?`, it can represent `nil`. The bridge rejects nonpointer `ABIBridgeValue?` and optionals of thin metatypes.
-
-An optional closure that depends on generic parameters uses the declaration's abstraction, like a nonoptional closure. A `NativeSwiftValue` containing an optional closure uses Swift's storage for that type. An explicit ABI must describe the same convention.
-
 The call interface uses Swift register and stack conventions, including direct and indirect results. There is no fixed argument-count limit.
 
 Use ``ABIBridgeSwiftValue`` for an imported struct or enum with an established fixed or formally indirect ABI; see <doc:ExplicitSwiftValues>. Its layout must match the declaration's field offsets, padding, and passing convention. A C-compatible storage description cannot describe every Swift value.
 
 Signatures outside these representations require a compiled adapter. <doc:ManagedSwiftValues> shows a C-compatible storage bridge for managed structs and imported resilient values. Closure, existential, and generic support has its own boundaries in the linked guides.
+
+### Collections with runtime-only types
+
+Use the declared collection type when you can name all of its types. For example, a native `Set<Int64>` takes a `Set<Int64>`. An `inout [String]` parameter uses `NativeSwiftInout<[String]>`.
+
+When an element, key, or value is only available at runtime, use `NativeSwiftValue` in that position, or `NativeSwiftValue?` for an optional. The following conversions require at least one such handle.
+
+| Native type | Requested type when `Record` is unavailable |
+| --- | --- |
+| `[Record]` or `Set<Record>` | `[NativeSwiftValue]` |
+| `[Record?]` | `[NativeSwiftValue?]` |
+| `[String: Record]` | `[String: NativeSwiftValue]` or `[(key: String, value: NativeSwiftValue)]` |
+| `[Record: Int64]` | `[(key: NativeSwiftValue, value: Int64)]` |
+
+Use an array of labeled pairs when the key is a handle. A dictionary with a native key can use either form. The bridge checks element types and copies elements in both directions.
+
+Sets and dictionaries return elements in iteration order. On input, a set keeps the first of any equal members. A dictionary keeps the first key and the last value for each group of equal keys. Collections containing handles can't be passed as `inout` or nested more deeply, as in `[NativeSwiftValue]?` or `[[NativeSwiftValue]]`.
+
+### Optional representations
+
+An optional's payload and tag pass as integer data. For example, `UInt32?` takes one integer register and `Double?` takes two. Where a payload has an unused representation, as in `Bool?`, it can represent `nil`. The bridge rejects nonpointer `ABIBridgeValue?` and optionals of thin metatypes.
+
+An optional closure that depends on generic parameters uses the declaration's abstraction, like a nonoptional closure. A `NativeSwiftValue` containing an optional closure uses Swift's storage for that type. An explicit ABI must describe the same convention.
 
 ## Infer struct and enum conventions
 

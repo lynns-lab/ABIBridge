@@ -77,7 +77,7 @@ private func swiftOwnershipConversion<Wrapper, Value>(
 public struct NativeSwiftBorrowing<Value> {
     /// The argument that stays alive for the duration of the call.
     public let value: Value
-    /// Passes `value` as a borrow, including to an initializer that would otherwise consume it.
+    /// Wraps `value` for a borrowed parameter, such as an initializer argument declared `borrowing`.
     public init(_ value: Value) { self.value = value }
 }
 extension NativeSwiftBorrowing: SwiftConventionArgument {
