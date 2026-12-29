@@ -1179,11 +1179,14 @@ package final class RuntimeSymbolResolver: Sendable {
             }
         }
         let related = query.exactName != nil ? relatedQueries(.image) : []
+        // All images can use the same matcher. A previously covered name
+        // needs no table scan, even when its resolution was evicted.
+        lazy var exactNames = related.isEmpty ? nil : SymbolCandidateMatcher([query] + related)
         var hasKindMismatch = false
         func matches(_ source: ResolvedSymbol.Source) throws -> [ResolvedSymbol] {
             var symbols = cachedSymbols(source)
             for index in indexes {
-                switch try index.resolveCandidate(query, source: source, relatedQueries: related) {
+                switch try index.resolveCandidate(query, source: source, exactNames: exactNames) {
                 case .missing: break
                 case .kindMismatch: hasKindMismatch = true
                 case .symbol(let symbol):

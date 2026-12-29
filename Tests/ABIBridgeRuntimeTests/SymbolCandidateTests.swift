@@ -134,6 +134,13 @@ struct SymbolCandidateTests {
         #expect(throws: ABIResolutionError.invalidAddress) {
             try index.resolve(data, source: .sharedCache)
         }
+        let counter = UInt64(try fixture.address(kind: 1))
+        index.appendSharedCacheSymbols(
+            [.init(name: "_ABIFirst", address: counter, source: .sharedCache)],
+            matching: data
+        )
+        #expect(try index.resolve(data, source: .sharedCache)?.address == counter)
+        #expect(try index.resolve(first, source: .sharedCache)?.address == address)
     }
 
     @Test func cxxOwnerCoverageIncludesSiblingMethodsButNotOtherOwners() async throws {
