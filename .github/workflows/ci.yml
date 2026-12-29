@@ -60,9 +60,7 @@ jobs:
       - name: Select suites affected by the changes
         id: selection
         if: github.event_name == 'pull_request' && !inputs.revision
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: python3 .github/scripts/select-suites.py "$BASE_SHA" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/select-suites.py HEAD^ HEAD >> "$GITHUB_OUTPUT"
       - name: Check suite selection
         if: ${{ !cancelled() }}
         run: python3 .github/scripts/test_select_suites.py

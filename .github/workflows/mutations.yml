@@ -49,10 +49,10 @@ jobs:
         id: selection
         env:
           PROFILE: ${{ inputs.profile }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            set -- "$BASE_SHA" "$GITHUB_SHA"
+            # The event's base can predate the first parent of the checked-out merge.
+            set -- HEAD^ HEAD
           fi
           python3 .github/scripts/select-suites.py --mutations "$PROFILE" "$@" >> "$GITHUB_OUTPUT"
       - name: Select the shard for the original run date
@@ -112,7 +112,6 @@ jobs:
       - name: Test Swift mutations
         if: steps.resume.outputs.superseded != 'true'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SCOPE: ${{ inputs.scope || needs.select.outputs.shard }}
           IDLE: ${{ inputs.scope == 'idle' }}
         run: |
@@ -122,7 +121,7 @@ jobs:
             selection=()
             while IFS= read -r -d '' arg; do selection+=("$arg"); done < "$RUNNER_TEMP/selection"
           elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            selection=(--since "$BASE_SHA")
+            selection=(--since HEAD^)
           elif [[ "$SCOPE" == *::* ]]; then
             selection=(--only "$SCOPE")
           else
