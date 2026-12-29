@@ -1,6 +1,27 @@
 import ABIBridgeCore
 import ABIBridgeCore.Backend
 
+// The demangler copies the identifier bytes. Callers own the syntax
+// tree until they pass it to ABIReleaseSwiftSyntax.
+package func copySwiftSymbolSyntax(
+    _ name: String,
+    removingMachOPrefix: Bool = false
+) -> OpaquePointer? {
+    let offset = removingMachOPrefix && name.hasPrefix("_") ? 1 : 0
+    let length = name.utf8.count - offset
+    return name.withCString { ABICopySwiftSymbolSyntax($0 + offset, length) }
+}
+
+func copySwiftTypeSyntax(_ mangled: String) -> OpaquePointer? {
+    mangled.withCString { ABICopySwiftTypeSyntax($0, mangled.utf8.count) }
+}
+
+private func takeSwiftName(_ name: UnsafeMutablePointer<CChar>?) -> String? {
+    guard let name else { return nil }
+    defer { ABIFreeString(name) }
+    return String(cString: name)
+}
+
 /// What a Swift symbol declares, read from the structure of its mangled name.
 ///
 /// Member selection compares these records instead of demangled spellings, so
@@ -97,11 +118,7 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
     /// descriptors, such as metadata and type descriptors.
     package init?(linkageName: String) {
         let name = linkageName.hasPrefix("_") ? String(linkageName.dropFirst()) : linkageName
-        guard
-            let syntax = name.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
-        else { return nil }
+        guard let syntax = copySwiftSymbolSyntax(name) else { return nil }
         defer { ABIReleaseSwiftSyntax(syntax) }
         guard var node = ABISwiftSyntaxRoot(syntax).map(Node.init) else { return nil }
         if node.kind == "Global", let child = node.child(0) { node = child }
@@ -116,7 +133,7 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
             node = child
         } else if node.kind == "ProtocolWitness", let conformance = node.child(0),
             let entity = node.child(1),
-            let descriptor = Self.copy(
+            let descriptor = takeSwiftName(
                 ABICopySwiftConformanceDescriptorSymbolName(conformance.pointer)
             )
         {
@@ -154,16 +171,17 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
         isClassMember = owner.kind == "Class"
         if role == .propertyDescriptor {
             describedGetter =
-                isStatic ? nil : Self.copy(ABICopySwiftGetterSymbolName(node.pointer))
+                isStatic ? nil : takeSwiftName(ABICopySwiftGetterSymbolName(node.pointer))
             declaredType = node.children.first { $0.kind == "Type" }.flatMap {
-                Self.copy(ABICopySwiftSyntaxNodeMangledName($0.pointer))
+                takeSwiftName(ABICopySwiftSyntaxNodeMangledName($0.pointer))
             }
         } else {
             describedGetter = nil
             declaredType = nil
         }
         requirement =
-            owner.kind == "Protocol" ? Self.copy(ABICopySwiftEntitySymbolName(entity.pointer)) : nil
+            owner.kind == "Protocol"
+            ? takeSwiftName(ABICopySwiftEntitySymbolName(entity.pointer)) : nil
         switch owner.kind {
         case "Protocol":
             context = .protocolRequirement
@@ -190,7 +208,7 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
     package var dispatchThunk: String? {
         guard role == .implementation, context == .nominal else { return nil }
         return Self.child(of: "Global", in: identity, unwrapping: false) {
-            Self.copy(ABICopySwiftDispatchThunkSymbolName($0.pointer))
+            takeSwiftName(ABICopySwiftDispatchThunkSymbolName($0.pointer))
         }
     }
 
@@ -198,7 +216,7 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
     /// describes, which the remangler produces from the symbol's tree.
     package static func methodDescriptorRequirement(linkageName: String) -> String? {
         child(of: "MethodDescriptor", in: linkageName) {
-            copy(ABICopySwiftEntitySymbolName($0.pointer))
+            takeSwiftName(ABICopySwiftEntitySymbolName($0.pointer))
         }
     }
 
@@ -206,7 +224,7 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
     /// remangler produces it from the symbol's tree.
     package static func conformanceDescriptor(linkageName: String) -> String? {
         child(of: "ProtocolConformanceDescriptor", in: linkageName) {
-            copy(ABICopySwiftConformanceDescriptorSymbolName($0.pointer))
+            takeSwiftName(ABICopySwiftConformanceDescriptorSymbolName($0.pointer))
         }
     }
 
@@ -220,11 +238,7 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
         unwrapping: Bool = true,
         _ body: (Node) -> String?
     ) -> String? {
-        let name = linkageName.hasPrefix("_") ? String(linkageName.dropFirst()) : linkageName
-        guard
-            let syntax = name.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
+        guard let syntax = copySwiftSymbolSyntax(linkageName, removingMachOPrefix: true)
         else { return nil }
         defer { ABIReleaseSwiftSyntax(syntax) }
         guard var node = ABISwiftSyntaxRoot(syntax).map(Node.init) else { return nil }
@@ -233,22 +247,22 @@ package struct RuntimeSwiftDeclaration: Hashable, Sendable {
         return body(child)
     }
 
-    private static func copy(_ name: UnsafeMutablePointer<CChar>?) -> String? {
-        guard let name else { return nil }
-        defer { ABIFreeString(name) }
-        return String(cString: name)
-    }
-
     fileprivate struct Node {
         let pointer: OpaquePointer
-        init(_ pointer: OpaquePointer) { self.pointer = pointer }
-        var kind: String { String(cString: ABISwiftSyntaxNodeKind(pointer)) }
-        var children: [Node] {
-            (0..<ABISwiftSyntaxNodeChildCount(pointer)).compactMap(child)
+        let kind: String
+
+        init(_ pointer: OpaquePointer) {
+            self.pointer = pointer
+            kind = String(cString: ABISwiftSyntaxNodeKind(pointer))
+        }
+
+        var children: some RandomAccessCollection<Node> {
+            (0..<ABISwiftSyntaxNodeChildCount(pointer)).lazy.map {
+                Node(ABISwiftSyntaxNodeChild(pointer, $0)!)
+            }
         }
         func child(_ index: Int) -> Node? {
-            guard index < ABISwiftSyntaxNodeChildCount(pointer) else { return nil }
-            return ABISwiftSyntaxNodeChild(pointer, index).map(Node.init)
+            ABISwiftSyntaxNodeChild(pointer, index).map(Node.init)
         }
         var text: String? {
             var length = 0
@@ -281,10 +295,9 @@ package struct RuntimeSwiftTypeIdentity: Hashable, Sendable {
                 guard
                     ["Structure", "Enum", "Class", "Protocol", "TypeAlias", "OtherNominalType"]
                         .contains(kind),
-                    let name = ABICopySwiftSyntaxNodeMangledName(node)
+                    let name = takeSwiftName(ABICopySwiftSyntaxNodeMangledName(node))
                 else { return nil }
-                defer { ABIFreeString(name) }
-                mangled = String(cString: name)
+                mangled = name
                 return
             }
             guard let next = ABISwiftSyntaxNodeChild(node, child) else { return nil }
@@ -302,9 +315,7 @@ package struct RuntimeSwiftTypeIdentity: Hashable, Sendable {
             resolver.swiftTypeDeclaration(at: UInt64(UInt(bitPattern: $0)), in: image)
         }
         guard let mangled = declared ?? _mangledTypeName(metadata),
-            let syntax = mangled.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftTypeSyntax($0.baseAddress, $0.count - 1)
-            })
+            let syntax = copySwiftTypeSyntax(mangled)
         else {
             throw ABIResolutionError.metadataUnavailable(
                 "The member owner's type declaration is unavailable."
@@ -348,11 +359,7 @@ package struct RuntimeSwiftPropertySymbol: Hashable, Sendable {
 
     /// Returns nil for other symbols.
     package init?(linkageName: String) {
-        let name = linkageName.hasPrefix("_") ? String(linkageName.dropFirst()) : linkageName
-        guard
-            let syntax = name.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
+        guard let syntax = copySwiftSymbolSyntax(linkageName, removingMachOPrefix: true)
         else { return nil }
         defer { ABIReleaseSwiftSyntax(syntax) }
         guard var symbol = ABISwiftSyntaxRoot(syntax).map(Node.init) else { return nil }
@@ -368,7 +375,9 @@ package struct RuntimeSwiftPropertySymbol: Hashable, Sendable {
             let identifier = variable.child(1),
             let declared = variable.children.first(where: { $0.kind == "Type" }),
             let module = Self.declaringModule(of: context),
-            let descriptor = Self.copy(ABICopySwiftNominalTypeDescriptorSymbolName(context.pointer))
+            let descriptor = takeSwiftName(
+                ABICopySwiftNominalTypeDescriptorSymbolName(context.pointer)
+            )
         else { return nil }
         switch identifier.kind {
         case "Identifier":
@@ -405,12 +414,6 @@ package struct RuntimeSwiftPropertySymbol: Hashable, Sendable {
         node.kind.hasPrefix("Opaque") || node.children.contains(where: containsOpaqueType)
     }
 
-    private static func copy(_ name: UnsafeMutablePointer<CChar>?) -> String? {
-        guard let name else { return nil }
-        defer { ABIFreeString(name) }
-        return String(cString: name)
-    }
-
     private typealias Node = RuntimeSwiftDeclaration.Node
 }
 
@@ -430,33 +433,29 @@ package struct RuntimeSwiftCandidate: Sendable {
 /// against the candidates in the selected bucket.
 package struct RuntimeSwiftMemberIndex {
     package let memberKeys: [[UInt8]]
-    package let isPropertyDescriptor: Bool
+    package let entry: SwiftMemberMatch.Entry
     package let requiresDeclarationSpelling: Bool
 
     package init?(linkageName: String) {
-        let name = linkageName.hasPrefix("_") ? String(linkageName.dropFirst()) : linkageName
-        guard
-            let syntax = name.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
+        guard let syntax = copySwiftSymbolSyntax(linkageName, removingMachOPrefix: true)
         else { return nil }
         defer { ABIReleaseSwiftSyntax(syntax) }
         guard var node = ABISwiftSyntaxRoot(syntax).map(Node.init) else { return nil }
         if node.kind == "Global", let child = node.child(0) { node = child }
-        var descriptor = false
+        var entry = SwiftMemberMatch.Entry.code
         while true {
             let child: Int
             switch node.kind {
             case "Static", "DispatchThunk", "Getter", "Setter": child = 0
             case "PropertyDescriptor":
-                descriptor = true
+                entry = .propertyDescriptor
                 child = 0
             case "ProtocolWitness": child = 1
             default:
                 guard let member = Self.memberIndex(of: node) else { return nil }
                 memberKeys = member.keys
                 requiresDeclarationSpelling = member.requiresSpelling
-                isPropertyDescriptor = descriptor
+                self.entry = entry
                 return
             }
             guard let next = node.child(child) else { return nil }
@@ -508,8 +507,7 @@ package struct RuntimeSwiftMemberIndex {
             }
         }
         guard let labels = argumentLabels(of: node, functionType: type) else { return nil }
-        let parameters = "(" + labels.map { $0 + ":" }.joined() + ")"
-        return (names.map { DeclarationKey.make($0 + parameters) }, false)
+        return (names.map { SwiftMemberLookup.memberKey($0, argumentLabels: labels) }, false)
     }
 
     private static func functionType(of node: Node) -> Node? {

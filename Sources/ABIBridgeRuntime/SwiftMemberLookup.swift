@@ -157,7 +157,18 @@ package enum SwiftMemberLookup {
         }
         var base = removingGenerics(String(text[..<opening]))
         if allocates, base == "__allocating_init" { base = "init" }
-        return DeclarationKey.make(base + "(" + labels.map { $0 + ":" }.joined() + ")")
+        return memberKey(base, argumentLabels: labels)
+    }
+
+    static func memberKey(_ base: String, argumentLabels: [String]) -> [UInt8] {
+        var name = base
+        name.append("(")
+        for label in argumentLabels {
+            name += label
+            name.append(":")
+        }
+        name.append(")")
+        return DeclarationKey.make(name)
     }
 }
 

@@ -706,7 +706,17 @@ final class SymbolTables {
     private var swiftTableIndices: [Int]?
     private var swiftFallbackTableIndices: [Int] = []
     private var swiftDescriptorTableIndices: [DescriptorKind: [Int]] = [:]
-    private enum DescriptorKind: UInt8 { case nominalType = 110, protocolType = 112 }
+    private enum DescriptorKind: UInt8 {
+        case nominalType = 110, protocolType = 112, property = 86
+
+        func matches(_ name: UnsafePointer<CChar>) -> Bool {
+            // A linker suffix can follow a property descriptor. Identifiers
+            // can contain MV too, so the tree still decides the entry.
+            if self == .property { return strstr(name, "MV") != nil }
+            let count = strlen(name)
+            return count >= 2 && name[count - 2] == 77 && name[count - 1] == CChar(rawValue)
+        }
+    }
     private struct SourceScope: Hashable {
         let candidates: SymbolCandidateScope
         let descriptorKind: DescriptorKind?
@@ -984,7 +994,7 @@ final class SymbolTables {
             weight += indexes.count
         }
         let selected: [Int]
-        if let descriptorKind {
+        if let descriptorKind, descriptorKind != .property {
             selected = swiftDescriptorTableIndices[descriptorKind] ?? []
         } else {
             selected = bucket == .fallback ? swiftFallbackTableIndices : swiftTableIndices!
@@ -1364,13 +1374,7 @@ final class SymbolTables {
             {
                 return false
             }
-            if let descriptorKind {
-                let count = strlen(raw)
-                guard count >= 2, raw[count - 2] == 77,
-                    raw[count - 1] == CChar(descriptorKind.rawValue)
-                else { return false }
-            }
-            return true
+            return descriptorKind?.matches(raw) ?? true
         }
         var symbols: [IndexedSymbol]
         if let cached = imageSymbols[scope] {
@@ -1532,13 +1536,19 @@ final class SymbolTables {
             let memberScope = SwiftMemberScope(symbols: scope, entry: match.entry)
             if swiftMembers[memberScope] == nil {
                 var members: [[UInt8]: [IndexedSymbol]] = [:]
-                for symbol in self.symbols(for: query, swiftBucket: bucket) {
+                let symbols = self.symbols(
+                    for: query,
+                    swiftBucket: bucket,
+                    descriptorKind: match.entry == .propertyDescriptor ? .property : nil
+                )
+                for symbol in symbols {
                     guard let member = RuntimeSwiftMemberIndex(linkageName: symbol.name),
-                        member.isPropertyDescriptor == (match.entry == .propertyDescriptor)
+                        member.entry == match.entry
                     else { continue }
                     let keys: [[UInt8]]
                     if member.requiresDeclarationSpelling {
-                        guard let record = record(of: symbol), let name = memberName(of: symbol)
+                        guard let record = record(of: symbol),
+                            let name = memberName(of: symbol, record: record)
                         else { continue }
                         var spellingKeys: Set<[UInt8]> = []
                         for name in [name, SymbolIndex.operatorAlias(name)].compactMap({ $0 }) {
@@ -1572,7 +1582,7 @@ final class SymbolTables {
                         return false
                     }
                     if match.ownerIdentity != nil { return true }
-                    guard let name = memberName(of: symbol) else { return false }
+                    guard let name = memberName(of: symbol, record: record) else { return false }
                     return (SwiftMemberLookup.owner(of: name).map(SwiftMemberLookup.ownerKey) ?? [])
                         == match.path.owner
                 }
@@ -1587,10 +1597,15 @@ final class SymbolTables {
             guard symbol.source == source,
                 let record = record(of: symbol),
                 extensionsOnly == record.context.isExtension,
-                let name = memberName(of: symbol),
                 let section = sections.first(where: { $0.range.contains(symbol.address) }),
                 section.accepts(query.declaration.kind),
-                let spelling = DeclarationKey.demangle(symbol.name, language: .swift)
+                let candidate = candidate(
+                    symbol,
+                    record: record,
+                    section: section,
+                    kind: query.declaration.kind,
+                    image: image
+                )
             else { return nil }
             // A linker folds identical witness thunks of different
             // conformances into one address. Each still serves its own
@@ -1600,15 +1615,7 @@ final class SymbolTables {
             } else {
                 guard addresses.insert(symbol.address).inserted else { return nil }
             }
-            return candidate(
-                symbol,
-                record: record,
-                name: name,
-                spelling: spelling,
-                section: section,
-                kind: query.declaration.kind,
-                image: image
-            )
+            return candidate
         }
     }
 
@@ -1628,18 +1635,9 @@ final class SymbolTables {
             guard let record = record(of: symbol),
                 case .witness(let conformance) = record.role,
                 names.contains(conformance),
-                let name = memberName(of: symbol),
-                let section = sections.first(where: { $0.range.contains(symbol.address) }),
-                let spelling = DeclarationKey.demangle(symbol.name, language: .swift)
+                let section = sections.first(where: { $0.range.contains(symbol.address) })
             else { return nil }
-            return candidate(
-                symbol,
-                record: record,
-                name: name,
-                spelling: spelling,
-                section: section,
-                image: image
-            )
+            return candidate(symbol, record: record, section: section, image: image)
         }
     }
 
@@ -1706,13 +1704,14 @@ final class SymbolTables {
     private func candidate(
         _ symbol: IndexedSymbol,
         record: RuntimeSwiftDeclaration,
-        name: String,
-        spelling: String,
         section: SymbolSection,
         kind: NativeSymbolKind = .function,
         image: NativeImage
-    ) -> RuntimeSwiftCandidate {
-        RuntimeSwiftCandidate(
+    ) -> RuntimeSwiftCandidate? {
+        guard let spelling = DeclarationKey.demangle(symbol.name, language: .swift),
+            let name = memberName(of: symbol, record: record, spelling: spelling)
+        else { return nil }
+        return RuntimeSwiftCandidate(
             symbol: ResolvedSymbol(
                 declaration: .init(name: spelling, language: .swift, kind: kind),
                 image: image,
@@ -1738,24 +1737,27 @@ final class SymbolTables {
     // The source name of the declaration a symbol defines, dispatches, or
     // witnesses. Swift mangles a dispatch thunk as its declaration followed by
     // `Tj`, and a protocol witness thunk with the suffix `TW`.
-    private func memberName(of symbol: IndexedSymbol) -> String? {
+    private func memberName(
+        of symbol: IndexedSymbol,
+        record: RuntimeSwiftDeclaration,
+        spelling: String? = nil
+    ) -> String? {
         // A property descriptor, mangled with the suffix `MV`, is filed with
         // its storage's members under the spelling of the getter it describes.
-        if symbol.name.hasSuffix("MV"), let record = record(of: symbol),
-            record.role == .propertyDescriptor
-        {
+        if record.role == .propertyDescriptor, symbol.name.hasSuffix("MV") {
             return record.describedGetter.flatMap {
                 DeclarationKey.demangle($0, language: .swift)
             }
         }
-        if symbol.name.hasSuffix("TW"), let record = record(of: symbol),
-            case .witness = record.role, let requirement = record.requirement
+        if case .witness = record.role, symbol.name.hasSuffix("TW"),
+            let requirement = record.requirement
         {
             return DeclarationKey.demangle(requirement, language: .swift)
         }
-        let mangled =
-            symbol.name.hasSuffix("Tj") ? String(symbol.name.dropLast(2)) : symbol.name
-        return DeclarationKey.demangle(mangled, language: .swift)
+        if symbol.name.hasSuffix("Tj") {
+            return DeclarationKey.demangle(String(symbol.name.dropLast(2)), language: .swift)
+        }
+        return spelling ?? DeclarationKey.demangle(symbol.name, language: .swift)
     }
 
     package func swiftNominalTypeName(
