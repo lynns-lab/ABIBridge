@@ -410,7 +410,8 @@ struct SharedCacheScanTests {
         }
     }
 
-    @Test func batchLookupTraversesImageSymbolsOnceAndLeavesFallbacksLazy() throws {
+    @Test(arguments: [false, true])
+    func batchLookupTraversesImageSymbolsOnceAndLeavesFallbacksLazy(preferredLoaded: Bool) throws {
         let fixture = try FixtureLibrary()
         defer { fixture.cleanup() }
         let preferred = try FixtureLibrary(
@@ -426,8 +427,10 @@ struct SharedCacheScanTests {
             "__ZN5First9Different3oneEv",
             "__ZN5First8Fallback3oneEv",
         ]
+        let selector = ImageSelector.path(fixture.libraryURL)
+        let target = try #require(RuntimeSymbolResolver().images(matching: selector).first)
         let resolver = RuntimeSymbolResolver(capturingSharedCacheSymbols: { image, _, source in
-            guard source == .loaded else { return nil }
+            guard image == target, source == .loaded else { return nil }
             return SharedCacheSymbols.CapturedSymbols(
                 slide: 0,
                 readers: [
@@ -441,39 +444,44 @@ struct SharedCacheScanTests {
                 imageIdentity: image.identity
             )
         })
-        let selector = ImageSelector.path(fixture.libraryURL)
         let fallback = NativeDeclaration(name: "First::Fallback::one()", language: .cxx)
         let preferredScope = ImageSelector.path(preferred.libraryURL)
-        let scopes: [ImageSelector] = [.framework(named: fixture.namespace), selector]
+        let scopes: [ImageSelector] = [
+            preferredLoaded ? preferredScope : .framework(named: fixture.namespace), selector,
+        ]
+        let loading: ImageLoadingPolicy = preferredLoaded ? .loadedOnly : .ifNeeded
         let requests: [NativeSymbolRequest] = [
             .init(fallback, in: [preferredScope, selector], loading: .loadedOnly),
             .init(.c(.symbol("ABIBatchFirst")), in: [selector], loading: .loadedOnly),
+            // This alias already has shared-cache coverage from the direct
+            // request. It must not consume the scan for the other names.
+            .init(.c(.symbol(machOName: "_ABIBatchFirst")), in: scopes, loading: loading),
             .init(
                 .init(name: "ABIBatchValue", language: .c),
                 fallbacks: [fallback],
                 in: scopes,
-                loading: .loadedOnly
+                loading: loading
             ),
             .init(
                 .init(name: "First::Counter::one()", language: .cxx),
                 alternatives: [.init(machOName: "__ZN5First7Counter3oneEv", language: .cxx)],
                 in: scopes,
-                loading: .loadedOnly
+                loading: loading
             ),
             .init(
                 .init(name: "First::Counter::two()", language: .cxx),
                 in: scopes,
-                loading: .loadedOnly
+                loading: loading
             ),
             .init(
                 .init(name: "First::Different::one()", language: .cxx),
                 in: scopes,
-                loading: .loadedOnly
+                loading: loading
             ),
             .init(
                 .init(name: "First::Missing::one()", language: .cxx),
                 in: scopes,
-                loading: .loadedOnly
+                loading: loading
             ),
         ]
         let results = resolver.resolve(requests)
@@ -486,13 +494,14 @@ struct SharedCacheScanTests {
         #expect(throws: ABIResolutionError.declarationNotFound(requests.last!.declaration)) {
             try results.last!.get()
         }
-        // One read for the direct request, then one for the group that
-        // reached the same image after the preferred framework was absent.
-        #expect(reads.withLock { $0 } == 2)
+        // The direct request covers the whole group when the loading
+        // policies agree. Otherwise each policy should need only one read.
+        let groupReads = preferredLoaded ? 1 : 2
+        #expect(reads.withLock { $0 } == groupReads)
         #expect(
             try resolver.resolve(fallback, in: selector, loading: .loadedOnly).address == address
         )
-        #expect(reads.withLock { $0 } == 3)
+        #expect(reads.withLock { $0 } == groupReads + 1)
     }
 
     @Test func concurrentLookupJoinsCapturedScan() async throws {
