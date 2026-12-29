@@ -47,6 +47,7 @@ package final class FixtureLibrary {
                 extern "C" int _ABIFixtureUnderscore = 73;
                 extern "C" int exactComposed asm("_ABIBridgeUTF8_\u{00E9}") = 31;
                 extern "C" int exactDecomposed asm("_ABIBridgeUTF8_e\u{0301}") = 32;
+                extern "C" int exactAdjacent asm("_ABIBridgeUTF8_\u{00E8}") = 33;
                 extern "C" uintptr_t ABIFixtureAddress(int kind) {
                     \(threadLocal ? "if (kind == 3) return reinterpret_cast<uintptr_t>(&\(self.namespace)::localCounter);" : "")
                     if (kind == 0) return reinterpret_cast<uintptr_t>(&\(self.namespace)::add);

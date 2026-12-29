@@ -117,11 +117,11 @@ package final class SharedCacheSymbols {
                         withExtendedLifetime(cache) {
                             for index in range {
                                 let symbol = symbols.symbols.advanced(by: index).pointee
-                                guard case .sect(let address) = Nlist64(layout: symbol).value else {
+                                guard case N_SECT = symbol.typeWithoutVisibility else {
                                     continue
                                 }
                                 let name = symbols.stringBase.advanced(by: Int(symbol.n_un.n_strx))
-                                record(name, address)
+                                record(name, symbol.n_value)
                             }
                         }
                     }
@@ -313,12 +313,12 @@ package final class SharedCacheSymbols {
                         fromByteOffset: symbolStart + index * MemoryLayout<nlist_64>.stride,
                         as: nlist_64.self
                     )
-                    guard case .sect(let address) = Nlist64(layout: entry).value,
+                    guard case N_SECT = entry.typeWithoutVisibility,
                         let offset = Int(exactly: entry.n_un.n_strx), offset < strings.count
                     else { continue }
                     let name = bytes.baseAddress!.advanced(by: strings.lowerBound + offset)
                     guard memchr(name, 0, strings.count - offset) != nil else { continue }
-                    record(name.assumingMemoryBound(to: CChar.self), address)
+                    record(name.assumingMemoryBound(to: CChar.self), entry.n_value)
                 }
             }
         }

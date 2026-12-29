@@ -107,7 +107,7 @@ struct ImageMetadataTests {
     }
 }
 
-private struct ImageMetadataFixture {
+struct ImageMetadataFixture {
     var bytes = [UInt8](repeating: 0, count: 1024)
     let preferredAddress: UInt64
     let headerSize: Int
@@ -117,6 +117,7 @@ private struct ImageMetadataFixture {
     init(
         wide: Bool = true,
         preferredAddress: UInt64? = nil,
+        linkeditCommand: UInt32 = UInt32(LC_FUNCTION_STARTS),
         payload: [UInt8]? = [0x80, 0x03, 0x04, 0, 0, 0]
     ) {
         self.preferredAddress = preferredAddress ?? (wide ? 0x100000000 : 0x10000000)
@@ -126,9 +127,9 @@ private struct ImageMetadataFixture {
         let sectionSize = wide ? MemoryLayout<section_64>.size : MemoryLayout<section>.size
         sectionOffset = headerSize + segmentSize
         linkeditOffset = sectionOffset + 2 * sectionSize
-        let functionStartsOffset = linkeditOffset + segmentSize
+        let commandOffset = linkeditOffset + segmentSize
         let commandSize =
-            functionStartsOffset - headerSize
+            commandOffset - headerSize
             + (payload == nil ? 0 : MemoryLayout<linkedit_data_command>.size)
         store(wide ? MH_MAGIC_64 : MH_MAGIC, at: 0)
         store(CPU_TYPE_ARM64_32, at: 4)
@@ -164,10 +165,10 @@ private struct ImageMetadataFixture {
             }
         }
         if let payload {
-            store(LC_FUNCTION_STARTS, at: functionStartsOffset)
-            store(UInt32(MemoryLayout<linkedit_data_command>.size), at: functionStartsOffset + 4)
-            store(UInt32(512), at: functionStartsOffset + 8)
-            store(UInt32(payload.count), at: functionStartsOffset + 12)
+            store(linkeditCommand, at: commandOffset)
+            store(UInt32(MemoryLayout<linkedit_data_command>.size), at: commandOffset + 4)
+            store(UInt32(512), at: commandOffset + 8)
+            store(UInt32(payload.count), at: commandOffset + 12)
             bytes.replaceSubrange(512..<(512 + payload.count), with: payload)
         }
     }

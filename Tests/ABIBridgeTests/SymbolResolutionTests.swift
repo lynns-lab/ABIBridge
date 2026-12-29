@@ -250,8 +250,16 @@ struct SymbolResolutionTests {
             language: .c,
             kind: .data
         )
-        let source = try runtime.resolveAndWait(sourceDecomposed, in: scope)
-        #expect(unsafe source.withUnsafeAddress { $0.load(as: Int32.self) } == 32)
+        // The trie branches between the two UTF-8 bytes of é and è.
+        let adjacent = NativeDeclaration.c(.symbol("ABIBridgeUTF8_\u{00E8}", kind: .data))
+        let matches = ABIRuntime().resolveAndWait(
+            [sourceComposed, sourceDecomposed, adjacent].map {
+                NativeSymbolRequest($0, in: [scope])
+            }
+        )
+        #expect(try unsafe matches[0].get().withUnsafeAddress { $0.load(as: Int32.self) } == 31)
+        #expect(try unsafe matches[1].get().withUnsafeAddress { $0.load(as: Int32.self) } == 32)
+        #expect(try unsafe matches[2].get().withUnsafeAddress { $0.load(as: Int32.self) } == 33)
         let alias = try runtime.resolveAndWait(linker, in: scope)
         #expect(unsafe alias.withUnsafeAddress { $0.load(as: Int32.self) } == 32)
     }

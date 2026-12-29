@@ -54,8 +54,8 @@ package final class ImportIndex: Sendable {
         }
         let query = SymbolQuery(declaration)
         let matches: [RuntimeImportedReference]
-        if let exact = query.exactName {
-            matches = (exactNames[Array(exact.utf8)] ?? []).map { references[$0] }
+        if case .exact(let key) = query.candidateScope {
+            matches = (exactNames[key] ?? []).map { references[$0] }
         } else {
             matches = decoded.withLock { cache in
                 if cache[declaration.language] == nil {
