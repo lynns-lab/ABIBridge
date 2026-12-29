@@ -836,7 +836,8 @@ final class SymbolTables {
             sources: sources,
             query: query,
             includingSwiftFallback: includingSwiftFallback,
-            relatedQueries: sources.imageIdentity == identity ? relatedQueries : []
+            relatedQueries: sources.imageIdentity == identity
+                ? relatedQueries.filter { !hasSharedCacheSymbols(for: $0) } : []
         )
         sharedCacheScans[key] = scan
         return scan

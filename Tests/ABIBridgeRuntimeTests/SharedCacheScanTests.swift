@@ -450,9 +450,17 @@ struct SharedCacheScanTests {
             preferredLoaded ? preferredScope : .framework(named: fixture.namespace), selector,
         ]
         let loading: ImageLoadingPolicy = preferredLoaded ? .loadedOnly : .ifNeeded
+        // The first shared-cache traversal in the batch is a fallback
+        // because the miss for its primary is already cached.
+        let absent = NativeDeclaration.c(.symbol("ABIBatchAbsent"))
+        #expect(throws: ABIResolutionError.declarationNotFound(absent)) {
+            try resolver.resolve(absent, in: selector, loading: .loadedOnly)
+        }
+        #expect(reads.withLock { $0 } == 1)
+        let direct = NativeDeclaration.c(.symbol("ABIBatchFirst"))
         let requests: [NativeSymbolRequest] = [
             .init(fallback, in: [preferredScope, selector], loading: .loadedOnly),
-            .init(.c(.symbol("ABIBatchFirst")), in: [selector], loading: .loadedOnly),
+            .init(absent, fallbacks: [direct], in: [selector], loading: .loadedOnly),
             // This alias already has shared-cache coverage from the direct
             // request. It must not consume the scan for the other names.
             .init(.c(.symbol(machOName: "_ABIBatchFirst")), in: scopes, loading: loading),
@@ -487,6 +495,7 @@ struct SharedCacheScanTests {
         let results = resolver.resolve(requests)
         let first = try results[0].get()
         #expect(first.source == .image)
+        #expect(try results[1].get().declaration == direct)
         #expect(try first.image.identity != results[1].get().image.identity)
         for result in results.dropFirst().dropLast() {
             #expect(try result.get().address == address)
@@ -496,7 +505,7 @@ struct SharedCacheScanTests {
         }
         // The direct request covers the whole group when the loading
         // policies agree. Otherwise each policy should need only one read.
-        let groupReads = preferredLoaded ? 1 : 2
+        let groupReads = 1 + (preferredLoaded ? 1 : 2)
         #expect(reads.withLock { $0 } == groupReads)
         #expect(
             try resolver.resolve(fallback, in: selector, loading: .loadedOnly).address == address

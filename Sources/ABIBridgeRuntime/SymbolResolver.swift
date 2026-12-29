@@ -691,8 +691,10 @@ package final class RuntimeSymbolResolver: Sendable {
             for declaration in declarations {
                 do {
                     let found = try resolve(declaration, in: search) { source in
-                        guard isPrimary else { return [] }
-                        if source == .image && searchedImages { return aliases }
+                        if source == .image {
+                            guard isPrimary else { return [] }
+                            if searchedImages { return aliases }
+                        }
                         return batch.relatedQueries(
                             through: step,
                             source: source,
@@ -1418,7 +1420,6 @@ package final class RuntimeSymbolResolver: Sendable {
             var symbols: [IndexedSymbol] = []
             var coveredQueries = [query]
             if let sources = capture(index, source: .loaded) {
-                let related = relatedQueries.filter { !index.hasSharedCacheSymbols(for: $0) }
                 guard
                     let loaded = scanSharedCacheSymbols(
                         sources,
@@ -1426,7 +1427,7 @@ package final class RuntimeSymbolResolver: Sendable {
                         for: query,
                         in: index,
                         includingSwiftFallback: includeFallback,
-                        relatedQueries: related
+                        relatedQueries: relatedQueries
                     )
                 else { continue }
                 symbols = loaded.symbols
@@ -1438,7 +1439,7 @@ package final class RuntimeSymbolResolver: Sendable {
                         for: query,
                         in: index,
                         includingSwiftFallback: includeFallback,
-                        relatedQueries: related
+                        relatedQueries: relatedQueries
                     )
                 {
                     symbols += file.symbols
