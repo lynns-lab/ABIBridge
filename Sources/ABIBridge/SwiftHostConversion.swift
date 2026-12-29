@@ -172,6 +172,13 @@ struct SwiftHostConversion: Sendable {
 
     // MARK: Native to host
 
+    /// Constants to restore when a callback reads its borrowed input in place.
+    /// A Bool needs a decoder to normalize a copy of the incoming byte.
+    var borrowedInputConstants: SwiftValueConstants? {
+        guard case .identity(let identity) = kind, identity.booleans.isEmpty else { return nil }
+        return identity.constants
+    }
+
     func makeStorage() -> NativeValueStorage { operations.makeStorage() }
 
     /// Takes the owned native value in `storage` as the host value at

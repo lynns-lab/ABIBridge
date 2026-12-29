@@ -1151,6 +1151,16 @@ struct SwiftGenericCallTests {
         }
         let tupleResult = try unsafe tuple.unsafeInvoke((Int64.self, Int64(40)))
         #expect(tupleResult.0 == Int64.self && tupleResult.1 == 44)
+        // Only the Bool occupies a register. The callback restores a different metatype on each side.
+        let choose = try NativeSwiftClosure<(Int64.Type, Bool, String.Type) -> Any.Type> {
+            number,
+            useNumber,
+            text in
+            if useNumber { return number }
+            return text
+        }
+        #expect(try unsafe choose.unsafeInvoke(Int64.self, true, String.self) == Int64.self)
+        #expect(try unsafe choose.unsafeInvoke(Int64.self, false, String.self) == String.self)
         let existential = try NativeSwiftClosure<(any CustomStringConvertible.Type) -> any CustomStringConvertible.Type> { $0 }
         #expect(try unsafe existential.unsafeInvoke(String.self) == String.self)
     }
