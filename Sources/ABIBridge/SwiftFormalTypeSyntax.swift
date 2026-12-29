@@ -304,7 +304,7 @@ extension SwiftFormalType {
             let descriptor = try SwiftProtocolDescriptor(address: UnsafeRawPointer(bitPattern: UInt(node.index!))!)
             self = .nominal(try descriptor.name(), [])
         case "Tuple":
-            let labels = children.map { $0.child(kind: "TupleElementName")?.text() ?? "" }
+            let labels: [String] = children.map { $0.child(kind: "TupleElementName")?.text() ?? "" }
             self = .tuple(try children.map(Self.init), labels: labels.contains(where: { !$0.isEmpty }) ? labels : nil)
         case "PackExpansion":
             self = .pack(try Self(children[0]), shape: try Self(children[1]))
@@ -325,7 +325,9 @@ extension SwiftFormalType {
                 arguments, try Self(node.requiredChild(kind: "ReturnType")))
         case "FunctionType", "NoEscapeFunctionType", "UncurriedFunctionType", "AutoClosureType", "EscapingAutoClosureType":
             let input = try node.requiredChild(kind: "ArgumentTuple").requiredChild(kind: "Type", fallingBackToFirst: true).requiredChild()
-            let parameters = try (input.kind == "Tuple" ? input.children() : [input]).map(Self.functionParameter)
+            let parameters =
+                try input.kind == "Tuple"
+                ? input.children().map(Self.functionParameter) : [Self.functionParameter(input)]
             let failure: Self?
             if let typed = node.child(kind: "TypedThrowsAnnotation") {
                 failure = try Self(typed.requiredChild())

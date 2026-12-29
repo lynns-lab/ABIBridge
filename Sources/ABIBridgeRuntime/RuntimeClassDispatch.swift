@@ -55,7 +55,12 @@ package struct RuntimeClassDispatch: Sendable {
                     named: runtimeClassTypeName(type),
                     resolver: resolver
                 )
-                let context = Self.context(of: type, descriptor: classDescriptor, in: image, resolver)
+                let context = Self.context(
+                    of: type,
+                    descriptor: classDescriptor,
+                    in: image,
+                    resolver
+                )
                 if declaring == nil, let context, entity.isDeclared(in: context) {
                     declaring = classDescriptor
                 }
@@ -361,11 +366,7 @@ private final class SwiftEntitySyntax {
     private let context: OpaquePointer
 
     init?(_ mangled: String) {
-        guard
-            let syntax = mangled.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
-        else { return nil }
+        guard let syntax = copySwiftSymbolSyntax(mangled) else { return nil }
         self.syntax = syntax
         guard let root = ABISwiftSyntaxRoot(syntax),
             String(cString: ABISwiftSyntaxNodeKind(root)) == "Global",
@@ -405,11 +406,7 @@ private final class SwiftTypeSyntax {
     let root: OpaquePointer
 
     init?(_ mangled: String) {
-        guard
-            let syntax = mangled.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftTypeSyntax($0.baseAddress, $0.count - 1)
-            })
-        else { return nil }
+        guard let syntax = copySwiftTypeSyntax(mangled) else { return nil }
         guard let root = ABISwiftSyntaxRoot(syntax) else {
             ABIReleaseSwiftSyntax(syntax)
             return nil

@@ -55,8 +55,10 @@ package enum DeclarationKey {
         return hasher.finalize()
     }
 
-    package static func make(_ declaration: String, language: NativeLanguage) -> [UInt8] {
-        make(language == .swift ? canonicalCollections(declaration) : declaration)
+    package static func make(_ declaration: String, language: NativeLanguage? = nil) -> [UInt8] {
+        var key: [UInt8] = []
+        encode(declaration, language: language, into: &key)
+        return key
     }
 
     private static let collectionSpelling = try! NSRegularExpression(
@@ -66,7 +68,9 @@ package enum DeclarationKey {
     // Swift runtime and toolchain demanglers use both nominal and sugared
     // spellings. Normalize only Swift's three language-defined type sugars.
     private static func canonicalCollections(_ source: String) -> String {
-        guard source.contains("Swift.") else { return source }
+        guard source.utf8.contains(UInt8(ascii: "<")), source.contains("Swift.") else {
+            return source
+        }
         var remaining = source
         var result = ""
         while let match = collectionSpelling.firstMatch(
@@ -112,8 +116,13 @@ package enum DeclarationKey {
         return result + remaining
     }
 
-    package static func make(_ declaration: String) -> [UInt8] {
-        var key: [UInt8] = []
+    fileprivate static func encode(
+        _ spelling: String,
+        language: NativeLanguage?,
+        into key: inout [UInt8]
+    ) {
+        let declaration = language == .swift ? canonicalCollections(spelling) : spelling
+        key.removeAll(keepingCapacity: true)
         key.reserveCapacity(declaration.utf8.count * 2)
         var inIdentifier = false
         for byte in declaration.utf8 {
@@ -131,7 +140,6 @@ package enum DeclarationKey {
                 inIdentifier = false
             }
         }
-        return key
     }
 
     package static func demangle(_ raw: String, language: NativeLanguage) -> String? {
@@ -698,7 +706,17 @@ final class SymbolTables {
     private var swiftTableIndices: [Int]?
     private var swiftFallbackTableIndices: [Int] = []
     private var swiftDescriptorTableIndices: [DescriptorKind: [Int]] = [:]
-    private enum DescriptorKind: UInt8 { case nominalType = 110, protocolType = 112 }
+    private enum DescriptorKind: UInt8 {
+        case nominalType = 110, protocolType = 112, property = 86
+
+        func matches(_ name: UnsafePointer<CChar>) -> Bool {
+            // A linker suffix can follow a property descriptor. Identifiers
+            // can contain MV too, so the tree still decides the entry.
+            if self == .property { return strstr(name, "MV") != nil }
+            let count = strlen(name)
+            return count >= 2 && name[count - 2] == 77 && name[count - 1] == CChar(rawValue)
+        }
+    }
     private struct SourceScope: Hashable {
         let candidates: SymbolCandidateScope
         let descriptorKind: DescriptorKind?
@@ -976,7 +994,7 @@ final class SymbolTables {
             weight += indexes.count
         }
         let selected: [Int]
-        if let descriptorKind {
+        if let descriptorKind, descriptorKind != .property {
             selected = swiftDescriptorTableIndices[descriptorKind] ?? []
         } else {
             selected = bucket == .fallback ? swiftFallbackTableIndices : swiftTableIndices!
@@ -1356,13 +1374,7 @@ final class SymbolTables {
             {
                 return false
             }
-            if let descriptorKind {
-                let count = strlen(raw)
-                guard count >= 2, raw[count - 2] == 77,
-                    raw[count - 1] == CChar(descriptorKind.rawValue)
-                else { return false }
-            }
-            return true
+            return descriptorKind?.matches(raw) ?? true
         }
         var symbols: [IndexedSymbol]
         if let cached = imageSymbols[scope] {
@@ -1372,20 +1384,26 @@ final class SymbolTables {
                 query.declaration.language == .swift
                 ? swiftSymbols(in: swiftBucket, descriptorKind: descriptorKind, matching: accepts)
                 : tableSymbols(matching: accepts)
-            symbols += filteredExports(
+            // Definitions commonly occur in both nlist and the export trie.
+            // Merge them once, before shared-cache additions can arrive.
+            var seen = Set<IndexedSymbol>(minimumCapacity: symbols.count)
+            symbols.removeAll { !seen.insert($0).inserted }
+            forEachMatchingExport(
                 prefixes: prefixes,
                 query: query,
                 swiftBucket: swiftBucket,
                 accepts: accepts
-            )
+            ) { symbol in
+                if seen.insert(symbol).inserted { symbols.append(symbol) }
+            }
             imageSymbols[scope] = symbols
             weight += 1 + symbols.count
         }
-        symbols += localSymbols.filter { $0.name.withCString(accepts) }
-        // Definitions commonly occur in both nlist and the export trie.
-        // Demangle each distinct spelling/address/source only once.
         var seen = Set<IndexedSymbol>()
-        symbols = symbols.filter { seen.insert($0).inserted }
+        for symbol in localSymbols
+        where symbol.name.withCString(accepts) && seen.insert(symbol).inserted {
+            symbols.append(symbol)
+        }
         sourceSymbols[scope] = symbols
         weight += 1 + symbols.count
         return symbols
@@ -1393,14 +1411,14 @@ final class SymbolTables {
 
     // An owner substring can occur later in a C++ name, so only Swift's proven
     // known module prefix may prune a subtree. Other filters apply at terminals.
-    private func filteredExports(
+    private func forEachMatchingExport(
         prefixes: [String],
         query: SymbolQuery,
         swiftBucket: SwiftBucket?,
-        accepts: (UnsafePointer<CChar>) -> Bool
-    ) -> [IndexedSymbol] {
+        accepts: (UnsafePointer<CChar>) -> Bool,
+        _ visit: (IndexedSymbol) -> Void
+    ) {
         let prefixes = prefixes.map { Array($0.utf8) }
-        var symbols: [IndexedSymbol] = []
         func cString(_ name: UnsafeBufferPointer<UInt8>) -> UnsafePointer<CChar> {
             UnsafeRawPointer(name.baseAddress!).assumingMemoryBound(to: CChar.self)
         }
@@ -1424,10 +1442,9 @@ final class SymbolTables {
                         offset: offset
                     )
                 else { return }
-                symbols.append(symbol)
+                visit(symbol)
             }
         )
-        return symbols
     }
 
     func matches(_ query: SymbolQuery) -> [IndexedSymbol] {
@@ -1472,25 +1489,21 @@ final class SymbolTables {
         if decoded[scope] == nil {
             let candidates = symbols(for: query, swiftBucket: swiftBucket)
             var index: [Int: [IndexedSymbol]] = [:]
+            if filter == nil { index.reserveCapacity(candidates.count) }
+            var key: [UInt8] = []
             for symbol in candidates {
-                guard filter?.matchesMember(symbol.name) ?? true else { continue }
-                guard
+                guard filter?.matchesMember(symbol.name) ?? true,
                     let name = DeclarationKey.demangle(symbol.name, language: declaration.language)
                 else { continue }
-                var names = [name]
+                func insert(_ spelling: String) {
+                    DeclarationKey.encode(spelling, language: declaration.language, into: &key)
+                    index[DeclarationKey.fingerprint(key), default: []].append(symbol)
+                    weight += 1
+                }
+                insert(name)
                 if declaration.language == .swift {
-                    if let alias = SymbolIndex.operatorAlias(name) { names.append(alias) }
-                    names += SymbolIndex.nominalDescriptorAliases(name)
+                    for alias in SymbolIndex.aliases(of: name) { insert(alias) }
                 }
-                for name in names {
-                    index[
-                        DeclarationKey.fingerprint(
-                            DeclarationKey.make(name, language: declaration.language)
-                        ),
-                        default: []
-                    ].append(symbol)
-                }
-                weight += names.count
             }
             decoded[scope] = index
             weight += 1
@@ -1523,13 +1536,19 @@ final class SymbolTables {
             let memberScope = SwiftMemberScope(symbols: scope, entry: match.entry)
             if swiftMembers[memberScope] == nil {
                 var members: [[UInt8]: [IndexedSymbol]] = [:]
-                for symbol in self.symbols(for: query, swiftBucket: bucket) {
+                let symbols = self.symbols(
+                    for: query,
+                    swiftBucket: bucket,
+                    descriptorKind: match.entry == .propertyDescriptor ? .property : nil
+                )
+                for symbol in symbols {
                     guard let member = RuntimeSwiftMemberIndex(linkageName: symbol.name),
-                        member.isPropertyDescriptor == (match.entry == .propertyDescriptor)
+                        member.entry == match.entry
                     else { continue }
                     let keys: [[UInt8]]
                     if member.requiresDeclarationSpelling {
-                        guard let record = record(of: symbol), let name = memberName(of: symbol)
+                        guard let record = record(of: symbol),
+                            let name = memberName(of: symbol, record: record)
                         else { continue }
                         var spellingKeys: Set<[UInt8]> = []
                         for name in [name, SymbolIndex.operatorAlias(name)].compactMap({ $0 }) {
@@ -1563,7 +1582,7 @@ final class SymbolTables {
                         return false
                     }
                     if match.ownerIdentity != nil { return true }
-                    guard let name = memberName(of: symbol) else { return false }
+                    guard let name = memberName(of: symbol, record: record) else { return false }
                     return (SwiftMemberLookup.owner(of: name).map(SwiftMemberLookup.ownerKey) ?? [])
                         == match.path.owner
                 }
@@ -1578,10 +1597,15 @@ final class SymbolTables {
             guard symbol.source == source,
                 let record = record(of: symbol),
                 extensionsOnly == record.context.isExtension,
-                let name = memberName(of: symbol),
                 let section = sections.first(where: { $0.range.contains(symbol.address) }),
                 section.accepts(query.declaration.kind),
-                let spelling = DeclarationKey.demangle(symbol.name, language: .swift)
+                let candidate = candidate(
+                    symbol,
+                    record: record,
+                    section: section,
+                    kind: query.declaration.kind,
+                    image: image
+                )
             else { return nil }
             // A linker folds identical witness thunks of different
             // conformances into one address. Each still serves its own
@@ -1591,15 +1615,7 @@ final class SymbolTables {
             } else {
                 guard addresses.insert(symbol.address).inserted else { return nil }
             }
-            return candidate(
-                symbol,
-                record: record,
-                name: name,
-                spelling: spelling,
-                section: section,
-                kind: query.declaration.kind,
-                image: image
-            )
+            return candidate
         }
     }
 
@@ -1619,18 +1635,9 @@ final class SymbolTables {
             guard let record = record(of: symbol),
                 case .witness(let conformance) = record.role,
                 names.contains(conformance),
-                let name = memberName(of: symbol),
-                let section = sections.first(where: { $0.range.contains(symbol.address) }),
-                let spelling = DeclarationKey.demangle(symbol.name, language: .swift)
+                let section = sections.first(where: { $0.range.contains(symbol.address) })
             else { return nil }
-            return candidate(
-                symbol,
-                record: record,
-                name: name,
-                spelling: spelling,
-                section: section,
-                image: image
-            )
+            return candidate(symbol, record: record, section: section, image: image)
         }
     }
 
@@ -1697,13 +1704,14 @@ final class SymbolTables {
     private func candidate(
         _ symbol: IndexedSymbol,
         record: RuntimeSwiftDeclaration,
-        name: String,
-        spelling: String,
         section: SymbolSection,
         kind: NativeSymbolKind = .function,
         image: NativeImage
-    ) -> RuntimeSwiftCandidate {
-        RuntimeSwiftCandidate(
+    ) -> RuntimeSwiftCandidate? {
+        guard let spelling = DeclarationKey.demangle(symbol.name, language: .swift),
+            let name = memberName(of: symbol, record: record, spelling: spelling)
+        else { return nil }
+        return RuntimeSwiftCandidate(
             symbol: ResolvedSymbol(
                 declaration: .init(name: spelling, language: .swift, kind: kind),
                 image: image,
@@ -1729,24 +1737,27 @@ final class SymbolTables {
     // The source name of the declaration a symbol defines, dispatches, or
     // witnesses. Swift mangles a dispatch thunk as its declaration followed by
     // `Tj`, and a protocol witness thunk with the suffix `TW`.
-    private func memberName(of symbol: IndexedSymbol) -> String? {
+    private func memberName(
+        of symbol: IndexedSymbol,
+        record: RuntimeSwiftDeclaration,
+        spelling: String? = nil
+    ) -> String? {
         // A property descriptor, mangled with the suffix `MV`, is filed with
         // its storage's members under the spelling of the getter it describes.
-        if symbol.name.hasSuffix("MV"), let record = record(of: symbol),
-            record.role == .propertyDescriptor
-        {
+        if record.role == .propertyDescriptor, symbol.name.hasSuffix("MV") {
             return record.describedGetter.flatMap {
                 DeclarationKey.demangle($0, language: .swift)
             }
         }
-        if symbol.name.hasSuffix("TW"), let record = record(of: symbol),
-            case .witness = record.role, let requirement = record.requirement
+        if case .witness = record.role, symbol.name.hasSuffix("TW"),
+            let requirement = record.requirement
         {
             return DeclarationKey.demangle(requirement, language: .swift)
         }
-        let mangled =
-            symbol.name.hasSuffix("Tj") ? String(symbol.name.dropLast(2)) : symbol.name
-        return DeclarationKey.demangle(mangled, language: .swift)
+        if symbol.name.hasSuffix("Tj") {
+            return DeclarationKey.demangle(String(symbol.name.dropLast(2)), language: .swift)
+        }
+        return spelling ?? DeclarationKey.demangle(symbol.name, language: .swift)
     }
 
     package func swiftNominalTypeName(
@@ -1872,25 +1883,26 @@ extension SymbolIndex {
         _ candidates: [IndexedSymbol],
         query: SymbolQuery
     ) -> [IndexedSymbol] {
-        candidates.filter { symbol in
-            guard
-                let name = DeclarationKey.demangle(
-                    symbol.name,
-                    language: query.declaration.language
-                )
-            else { return false }
-            var names = [name]
-            if query.declaration.language == .swift {
-                if let alias = operatorAlias(name) { names.append(alias) }
-                names += nominalDescriptorAliases(name)
+        let language = query.declaration.language
+        func matches(_ spelling: String) -> Bool {
+            DeclarationKey.make(spelling, language: language) == query.key
+        }
+        return candidates.filter { symbol in
+            guard let name = DeclarationKey.demangle(symbol.name, language: language) else {
+                return false
             }
-            return names.contains {
-                DeclarationKey.make($0, language: query.declaration.language) == query.key
-            }
+            return matches(name)
+                || (language == .swift && aliases(of: name).contains(where: matches))
         }
     }
 
-    package static func nominalDescriptorAliases(_ name: String) -> [String] {
+    fileprivate static func aliases(of name: String) -> [String] {
+        var aliases = nominalDescriptorAliases(name)
+        if let alias = operatorAlias(name) { aliases.insert(alias, at: 0) }
+        return aliases
+    }
+
+    private static func nominalDescriptorAliases(_ name: String) -> [String] {
         let marker = "nominal type descriptor for "
         guard name.hasPrefix(marker) else { return [] }
         let original = String(name.dropFirst(marker.count))
@@ -1909,15 +1921,13 @@ extension SymbolIndex {
     }
 
     package static func operatorAlias(_ name: String) -> String? {
-        for fixity in [" infix", " prefix", " postfix"] {
-            for suffix in ["(", "<"] {
-                guard let offset = byteOffset(of: fixity + suffix, in: name) else { continue }
-                return String(decoding: name.utf8.prefix(offset), as: UTF8.self)
-                    + String(
-                        decoding: name.utf8.dropFirst(offset + fixity.utf8.count),
-                        as: UTF8.self
-                    )
-            }
+        // All three fixities end in "fix". Most declarations have none.
+        guard byteOffset(of: "fix", in: name) != nil else { return nil }
+        for marker in [" infix(", " infix<", " prefix(", " prefix<", " postfix(", " postfix<"] {
+            guard let offset = byteOffset(of: marker, in: name) else { continue }
+            let suffix = offset + marker.utf8.count - 1
+            return String(decoding: name.utf8.prefix(offset), as: UTF8.self)
+                + String(decoding: name.utf8.dropFirst(suffix), as: UTF8.self)
         }
         return nil
     }

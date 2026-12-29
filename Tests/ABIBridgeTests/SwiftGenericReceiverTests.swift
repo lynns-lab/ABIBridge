@@ -132,6 +132,12 @@ struct SwiftGenericReceiverTests {
         )
         #expect(try unsafe prefix.unsafeInvoke(lhs) == ^^^lhs)
         #expect(try unsafe postfix.unsafeInvoke(lhs) == lhs^^^)
+        let alias = prefix.symbol.declaration.name.replacingOccurrences(of: " prefix", with: "")
+        let request = NativeDeclaration.swift(.symbol(alias))
+        let candidates = [prefix.symbol.linkageName, postfix.symbol.linkageName].sorted()
+        #expect(throws: ABIResolutionError.ambiguousDeclaration(request, candidates: candidates)) {
+            try ABIRuntime.shared.resolveAndWait(request, in: .image(prefix.symbol.image))
+        }
         let generic = try await type.resolve(
             .swift(
                 .staticMethod(
@@ -142,7 +148,15 @@ struct SwiftGenericReceiverTests {
             )
         )
         #expect(try unsafe generic.unsafeInvoke(lhs, "member") == lhs + "member")
-        let qualifiedAlias = generic.symbol.declaration.name.replacingOccurrences(of: " infix", with: "")
+        let qualifiedAlias = generic.symbol.declaration.name.replacingOccurrences(
+            of: " infix",
+            with: ""
+        )
+        let symbol = try await ABIRuntime.shared.resolve(
+            .swift(.symbol(qualifiedAlias)),
+            in: .image(generic.symbol.image)
+        )
+        #expect(symbol.address == generic.symbol.address)
         let qualified = try await type.resolve(
             .swift(
                 .staticMethod(

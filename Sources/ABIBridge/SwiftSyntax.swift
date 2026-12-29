@@ -7,11 +7,7 @@ final class SwiftSyntax: @unchecked Sendable {
     private let handle: OpaquePointer
 
     init(symbol: String) throws {
-        guard
-            let handle = symbol.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
-        else {
+        guard let handle = copySwiftSymbolSyntax(symbol) else {
             throw ABIResolutionError.unsupportedDeclaration(
                 "Cannot decode the Swift symbol " + symbol + "."
             )
@@ -192,11 +188,10 @@ final class SwiftSyntax: @unchecked Sendable {
             }
         }
 
-        func children() -> [Node] {
-            withExtendedLifetime(owner) {
-                (0..<ABISwiftSyntaxNodeChildCount(pointer)).map {
-                    Node(ABISwiftSyntaxNodeChild(pointer, $0)!, owner: owner)
-                }
+        func children() -> LazyMapSequence<Range<Int>, Node> {
+            let count = withExtendedLifetime(owner) { ABISwiftSyntaxNodeChildCount(pointer) }
+            return (0..<count).lazy.map {
+                Node(ABISwiftSyntaxNodeChild(pointer, $0)!, owner: owner)
             }
         }
 

@@ -22,11 +22,7 @@ package enum RuntimeUniquedRecord: Hashable {
 
     /// Returns nil for the symbols of other records.
     package init?(linkageName: String) {
-        let name = linkageName.hasPrefix("_") ? String(linkageName.dropFirst()) : linkageName
-        guard
-            let syntax = name.utf8CString.withUnsafeBufferPointer({
-                ABICopySwiftSymbolSyntax($0.baseAddress, $0.count - 1)
-            })
+        guard let syntax = copySwiftSymbolSyntax(linkageName, removingMachOPrefix: true)
         else { return nil }
         defer { ABIReleaseSwiftSyntax(syntax) }
         func kind(_ node: OpaquePointer) -> String { String(cString: ABISwiftSyntaxNodeKind(node)) }
