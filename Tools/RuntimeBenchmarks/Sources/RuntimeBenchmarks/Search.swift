@@ -56,23 +56,36 @@ struct SearchBenchmark {
 
     static func run(in directory: URL) async throws {
         for count in [100, 1000, 10000] {
-            let function = "f\(count - 1)"
-            let workloads: [(String, String, NativeDeclaration, String)] = [
+            let workloads: [(String, String, (Int) -> (NativeDeclaration, String))] = [
                 (
-                    "C++", "libSymbols", .cxx(.symbol("LookupBench::\(function)()")),
-                    "__ZN11LookupBench\(function.utf8.count)\(function)Ev"
+                    "C++", "libSymbols",
+                    { index in
+                        let function = "f\(index)"
+                        return (
+                            .cxx(.symbol("LookupBench::\(function)()")),
+                            "__ZN11LookupBench\(function.utf8.count)\(function)Ev"
+                        )
+                    }
                 ),
                 (
-                    "C", "libSymbols", .c(.symbol("lookup_C\(count - 1)")),
-                    "_lookup_C\(count - 1)"
+                    "C", "libSymbols",
+                    { index in
+                        (.c(.symbol("lookup_C\(index)")), "_lookup_C\(index)")
+                    }
                 ),
                 (
                     "Swift", "libSwiftSymbols",
-                    .swift(.symbol("SwiftLookupBench.\(function)() -> Swift.Int32")),
-                    "_$s16SwiftLookupBench\(function.utf8.count)\(function)s5Int32VyF"
+                    { index in
+                        let function = "f\(index)"
+                        return (
+                            .swift(.symbol("SwiftLookupBench.\(function)() -> Swift.Int32")),
+                            "_$s16SwiftLookupBench\(function.utf8.count)\(function)s5Int32VyF"
+                        )
+                    }
                 ),
             ]
-            for (language, library, declaration, linkage) in workloads {
+            for (language, library, symbol) in workloads {
+                let (declaration, linkage) = symbol(count - 1)
                 let path = directory.appendingPathComponent("\(library)\(count).dylib")
                 var first: [Double] = []
                 for _ in 0..<5 {
@@ -143,6 +156,13 @@ struct SearchBenchmark {
                 print(
                     "\(language) declarations=\(count) first=\(median(first)) ms repeated-path=\(median(repeated)) us retained-image=\(median(retained)) us absent=\(median(absent)) us"
                 )
+                for size in [2, 32] {
+                    try measureBatch(
+                        "\(language) declarations=\(count)",
+                        image: initial.image,
+                        symbols: (0..<size).map { symbol($0 * (count - 1) / (size - 1)) }
+                    )
+                }
             }
             try measureMembers(count: count, in: directory)
         }
@@ -241,6 +261,50 @@ struct SearchBenchmark {
             }
             print("Pointer bytes=\(bytes) hint=\(median(hint)) us")
         }
+    }
+
+    private static func measureBatch(
+        _ label: String,
+        image: NativeImage,
+        symbols: [(NativeDeclaration, String)]
+    ) throws {
+        guard let handle = dlopen(image.path, RTLD_NOW | RTLD_LOCAL) else {
+            fatalError("Provider failed to load")
+        }
+        defer { dlclose(handle) }
+        let requests = symbols.map {
+            NativeSymbolRequest($0.0, in: [.image(image)], loading: .loadedOnly)
+        }
+        let expected = symbols.map { _, linkage in
+            guard let address = dlsym(handle, String(linkage.dropFirst())) else {
+                fatalError("Missing fixture symbol " + linkage)
+            }
+            return UnsafeRawPointer(address)
+        }
+        func check(_ results: [Result<ResolvedSymbol, any Error>]) throws {
+            precondition(results.count == expected.count)
+            for (result, address) in zip(results, expected) {
+                try unsafe result.get().withUnsafeAddress { precondition($0 == address) }
+            }
+        }
+        var first: [Double] = []
+        var repeated: [Double] = []
+        for _ in 0..<5 {
+            let runtime = ABIRuntime()
+            let start = ContinuousClock.now
+            let initial = runtime.resolveAndWait(requests)
+            first.append(seconds(start.duration(to: .now)) * 1000)
+            try check(initial)
+
+            let warm = ContinuousClock.now
+            for _ in 0..<100 {
+                try check(runtime.resolveAndWait(requests))
+            }
+            repeated.append(seconds(warm.duration(to: .now)) * 1e6 / 100)
+        }
+        print(
+            "\(label) batch=\(requests.count) first=\(median(first)) ms repeated=\(median(repeated)) us"
+        )
     }
 
     private static func measureMembers(count: Int, in directory: URL) throws {

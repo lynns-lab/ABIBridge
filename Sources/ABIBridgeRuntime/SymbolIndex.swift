@@ -159,6 +159,10 @@ package enum SymbolCandidateScope: Hashable {
     case cxxOwner(String)
 }
 
+extension NativeDeclaration {
+    var usesExactSpelling: Bool { nameForm != .source || language == .c }
+}
+
 package struct SymbolQuery {
     package let declaration: NativeDeclaration
     package let exactName: String?
@@ -167,7 +171,7 @@ package struct SymbolQuery {
     package let filter: CXXSymbolFilter?
     package let swiftModule: SwiftModuleFilter?
     package let candidateScope: SymbolCandidateScope
-    private let exactNeedle: [CChar]
+    fileprivate let exactNeedle: [CChar]
     private let prefixes: [[CChar]]
 
     package init(_ declaration: NativeDeclaration) {
@@ -183,7 +187,7 @@ package struct SymbolQuery {
             declaration.language == .swift && declaration.nameForm == .source
             ? module.flatMap(SwiftModuleFilter.init(module:)) ?? SwiftModuleFilter(declaration.name)
             : nil
-        if declaration.nameForm != .source || declaration.language == .c {
+        if declaration.usesExactSpelling {
             let name = declaration.nameForm == .machO ? declaration.name : "_" + declaration.name
             exactName = name
             key = Array(name.utf8)
@@ -191,6 +195,7 @@ package struct SymbolQuery {
             filter = nil
             candidateScope = .exact(key)
             exactNeedle = key.contains(0) ? [] : Array(name.utf8CString)
+            prefixes = []
         } else {
             exactName = nil
             key = DeclarationKey.make(declaration.name, language: declaration.language)
@@ -204,9 +209,9 @@ package struct SymbolQuery {
                 candidateScope = .language(declaration.language)
             }
             exactNeedle = []
-        }
-        prefixes = DeclarationKey.symbolPrefixes(for: declaration.language).map {
-            Array($0.utf8CString)
+            prefixes = DeclarationKey.symbolPrefixes(for: declaration.language).map {
+                Array($0.utf8CString)
+            }
         }
     }
 
@@ -226,18 +231,19 @@ package struct SymbolQuery {
 
 package struct SymbolCandidateMatcher {
     private var storage: [CChar] = [0]
-    private var exactOffsets: [Int] = []
+    fileprivate private(set) var exactNames: [(offset: Int, key: [UInt8])] = []
     private var ownerOffsets: [Int] = []
     private var allCXX = false
     private var swiftQueries: [SymbolQuery] = []
 
     package init(_ queries: [SymbolQuery]) {
+        var seen: Set<[UInt8]> = []
         for query in queries {
             switch query.candidateScope {
             case .exact(let bytes):
-                guard !bytes.contains(0) else { continue }
-                exactOffsets.append(storage.count)
-                storage += bytes.map { CChar(bitPattern: $0) } + [0]
+                guard !query.exactNeedle.isEmpty, seen.insert(bytes).inserted else { continue }
+                exactNames.append((storage.count, bytes))
+                storage += query.exactNeedle
             case .cxxOwner(let owner):
                 ownerOffsets.append(storage.count)
                 storage += owner.utf8CString
@@ -249,6 +255,10 @@ package struct SymbolCandidateMatcher {
                 break
             }
         }
+        storage.withUnsafeBufferPointer { bytes in
+            let strings = bytes.baseAddress!
+            exactNames.sort { strcmp(strings + $0.offset, strings + $1.offset) < 0 }
+        }
     }
 
     package func withMatcher<Value>(
@@ -257,9 +267,21 @@ package struct SymbolCandidateMatcher {
         storage.withUnsafeBufferPointer { bytes in
             let strings = bytes.baseAddress!
             return body { name in
-                for offset in exactOffsets {
-                    if strcmp(name, strings + offset) == 0 { return true }
+                // Compare bytes directly so a short list only needs one or two
+                // comparisons, even when the image has very long mangled names.
+                var lower = 0
+                var upper = exactNames.count
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2
+                    let order = strcmp(name, strings + exactNames[middle].offset)
+                    if order == 0 { return true }
+                    if order < 0 {
+                        upper = middle
+                    } else {
+                        lower = middle + 1
+                    }
                 }
+                guard allCXX || !ownerOffsets.isEmpty || !swiftQueries.isEmpty else { return false }
                 if name.pointee == 95,
                     name[1] == 90 || (name[1] == 95 && name[2] == 90)
                 {
@@ -406,12 +428,11 @@ package struct CXXSymbolFilter {
         return needle.withUnsafeBufferPointer { strstr(raw, $0.baseAddress!) != nil }
     }
 
-    package func matches(_ rawName: String) -> Bool {
-        if needles.isEmpty { return true }
+    // The candidate scope has already matched the first fragment.
+    package func matchesMember(_ rawName: String) -> Bool {
+        guard let member = needles.dropFirst().first else { return true }
         return rawName.withCString { raw in
-            needles.allSatisfy { needle in
-                needle.withUnsafeBufferPointer { strstr(raw, $0.baseAddress!) != nil }
-            }
+            member.withUnsafeBufferPointer { strstr(raw, $0.baseAddress!) != nil }
         }
     }
 }
@@ -649,9 +670,15 @@ package final class SymbolIndex: Sendable {
 
     func resolveCandidate(
         _ query: SymbolQuery,
-        source: ResolvedSymbol.Source
+        source: ResolvedSymbol.Source,
+        exactNames: @autoclosure () -> SymbolCandidateMatcher? = nil
     ) throws -> Resolution {
-        try withTables { try $0.resolveCandidate(query, source: source, image: image) }
+        try withTables { tables in
+            if source == .image, !query.exactNeedle.isEmpty {
+                tables.collectExactNames(for: query, using: exactNames)
+            }
+            return try tables.resolveCandidate(query, source: source, image: image)
+        }
     }
 }
 
@@ -702,8 +729,13 @@ final class SymbolTables {
         swiftFallback: true
     )
     private var decoded: [Scope: [Int: [IndexedSymbol]]] = [:]
-    private var linkerNames: [[UInt8]: [IndexedSymbol]] = [:]
-    private var imageLinkerNames: [[UInt8]: [IndexedSymbol]] = [:]
+    private struct LinkerMatches {
+        var symbols: [IndexedSymbol]
+        // A batch initially reads just the symbol table. After checking
+        // exports, only newly appended shared-cache entries need a search.
+        var localCount: Int?
+    }
+    private var linkerNames: [[UInt8]: LinkerMatches] = [:]
     private struct SwiftMemberScope: Hashable {
         let symbols: Scope
         let entry: SwiftMemberMatch.Entry
@@ -722,7 +754,11 @@ final class SymbolTables {
         case symbol(Range<UInt64>, ResolvedSymbol.Source, UInt64, String)
     }
     private typealias CachedResult = Result<CachedResolution, ABIResolutionError>
-    private var resolutions: [NativeDeclaration: [ResolvedSymbol.Source: CachedResult]] = [:]
+    private struct ResolutionKey: Hashable {
+        let declaration: NativeDeclaration
+        let source: ResolvedSymbol.Source
+    }
+    private var resolutions: [ResolutionKey: CachedResult] = [:]
 
     init(identity: NativeImageIdentity) {
         self.identity = identity
@@ -800,7 +836,8 @@ final class SymbolTables {
             sources: sources,
             query: query,
             includingSwiftFallback: includingSwiftFallback,
-            relatedQueries: sources.imageIdentity == identity ? relatedQueries : []
+            relatedQueries: sources.imageIdentity == identity
+                ? relatedQueries.filter { !hasSharedCacheSymbols(for: $0) } : []
         )
         sharedCacheScans[key] = scan
         return scan
@@ -849,7 +886,6 @@ final class SymbolTables {
         sourceSymbols.removeAll()
         decoded.removeAll()
         swiftMembers.removeAll()
-        linkerNames.removeAll()
         if !changesFallback {
             sourceSymbols = fallback.0
             decoded[Self.swiftFallbackScope] = fallback.1
@@ -957,26 +993,46 @@ final class SymbolTables {
         return matches
     }
 
+    // An nlist lookup walks the whole image. Collect the other exact names
+    // in this scope on the same pass, including empty results. Export trie
+    // and shared-cache lookup still run only when a name is requested.
+    func collectExactNames(for query: SymbolQuery, using batch: () -> SymbolCandidateMatcher?) {
+        guard linkerNames[query.key] == nil, let matcher = batch(), matcher.exactNames.count > 1
+        else { return }
+        let matches = matcher.withMatcher { tableSymbols(matching: $0) }
+        let grouped = Dictionary(grouping: matches) { Array($0.name.utf8) }
+        for (_, key) in matcher.exactNames where linkerNames[key] == nil {
+            let symbols = grouped[key] ?? []
+            linkerNames[key] = LinkerMatches(symbols: symbols)
+            weight += 1 + symbols.count
+        }
+    }
+
     private func exactSymbols(named name: String, key: [UInt8]) -> [IndexedSymbol] {
         guard !key.contains(0) else { return [] }
-        if let cached = linkerNames[key] { return cached }
-        var matches: [IndexedSymbol]
-        if let cached = imageLinkerNames[key] {
+        var matches: LinkerMatches
+        if let cached = linkerNames[key] {
+            if cached.localCount == localSymbols.count { return cached.symbols }
             matches = cached
         } else {
-            matches = name.withCString { name in tableSymbols { strcmp($0, name) == 0 } }
-            if let offset = exportedOffset(named: key),
-                let symbol = imageSymbol(name: name, offset: offset)
-            {
-                matches.append(symbol)
-            }
-            imageLinkerNames[key] = matches
-            weight += 1 + matches.count
+            let symbols = name.withCString { name in tableSymbols { strcmp($0, name) == 0 } }
+            matches = LinkerMatches(symbols: symbols)
+            weight += 1 + symbols.count
         }
-        matches += localSymbols.filter { $0.name.utf8.elementsEqual(key) }
+        let previousCount = matches.symbols.count
+        if matches.localCount == nil, let offset = exportedOffset(named: key),
+            let symbol = imageSymbol(name: name, offset: offset)
+        {
+            matches.symbols.append(symbol)
+        }
+        for symbol in localSymbols.dropFirst(matches.localCount ?? 0)
+        where symbol.name.utf8.elementsEqual(key) {
+            matches.symbols.append(symbol)
+        }
+        matches.localCount = localSymbols.count
         linkerNames[key] = matches
-        weight += 1 + matches.count
-        return matches
+        weight += matches.symbols.count - previousCount
+        return matches.symbols
     }
 
     // Export names are byte strings. String-based trie lookup would equate
@@ -1417,7 +1473,7 @@ final class SymbolTables {
             let candidates = symbols(for: query, swiftBucket: swiftBucket)
             var index: [Int: [IndexedSymbol]] = [:]
             for symbol in candidates {
-                guard filter?.matches(symbol.name) ?? true else { continue }
+                guard filter?.matchesMember(symbol.name) ?? true else { continue }
                 guard
                     let name = DeclarationKey.demangle(symbol.name, language: declaration.language)
                 else { continue }
@@ -1726,8 +1782,9 @@ final class SymbolTables {
         source: ResolvedSymbol.Source,
         image: NativeImage
     ) throws -> SymbolIndex.Resolution {
+        let key = ResolutionKey(declaration: query.declaration, source: source)
         let result: CachedResult
-        if let cached = resolutions[query.declaration]?[source] {
+        if let cached = resolutions[key] {
             result = cached
         } else {
             do {
@@ -1735,7 +1792,7 @@ final class SymbolTables {
             } catch let failure as ABIResolutionError {
                 result = .failure(failure)
             }
-            resolutions[query.declaration, default: [:]][source] = result
+            resolutions[key] = result
             weight += 1
         }
         switch try result.get() {
@@ -1761,7 +1818,7 @@ final class SymbolTables {
         image: NativeImage
     ) throws -> CachedResolution {
         let declaration = query.declaration
-        let candidates = matches(query).filter { $0.source == source }
+        let candidates = matches(query).lazy.filter { $0.source == source }
         guard !candidates.isEmpty else { return .missing }
         var addresses: [UInt64: (IndexedSymbol, SymbolSection)] = [:]
         var hasInvalidAddress = false
@@ -1780,6 +1837,9 @@ final class SymbolTables {
             if hasInvalidAddress { throw ABIResolutionError.invalidAddress }
             return .kindMismatch
         }
+        if addresses.count == 1, let (symbol, section) = addresses.values.first {
+            return .symbol(section.range, source, symbol.address, symbol.name)
+        }
         let definitions = addresses.sorted { $0.key < $1.key }.map { address, match in
             ResolvedSymbol(
                 declaration: declaration,
@@ -1790,12 +1850,7 @@ final class SymbolTables {
                 linkageName: match.0.name
             )
         }
-        let definition: ResolvedSymbol
-        if definitions.count == 1 {
-            definition = definitions[0]
-        } else if let representative = try RuntimeUniquedRecord.representative(of: definitions) {
-            definition = representative
-        } else {
+        guard let definition = try RuntimeUniquedRecord.representative(of: definitions) else {
             throw ABIResolutionError.ambiguousDeclaration(
                 declaration,
                 candidates: candidates.map(\.name).sorted()

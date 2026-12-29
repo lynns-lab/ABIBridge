@@ -23,16 +23,18 @@ struct CXXSymbolFilterTests {
         ("Example::Box<int>::value() const", "_ZNK7Example3BoxIiE5valueEv"),
     ])
     func preservesMatchingSymbols(_ declaration: String, _ rawName: String) {
-        #expect(CXXSymbolFilter(declaration).matches(rawName))
+        let filter = CXXSymbolFilter(declaration)
+        #expect(filter.matchesOwner(rawName))
+        #expect(filter.matchesMember(rawName))
     }
 
     @Test func excludesUnrelatedOwnersAndMembersBeforeDemangling() {
         let method = CXXSymbolFilter("Example::Renderer::refresh()")
-        #expect(!method.matches("_ZN7Example8Renderer4stopEv"))
-        #expect(!method.matches("_ZN7Example5Other7refreshEv"))
+        #expect(!method.matchesMember("_ZN7Example8Renderer4stopEv"))
+        #expect(!method.matchesOwner("_ZN7Example5Other7refreshEv"))
         let table = CXXSymbolFilter("vtable for Example::Renderer")
-        #expect(!table.matches("_ZTVN7Example5OtherE"))
-        #expect(!table.matches("_ZN7Example4Math3addEii"))
+        #expect(!table.matchesOwner("_ZTVN7Example5OtherE"))
+        #expect(!table.matchesOwner("_ZN7Example4Math3addEii"))
     }
 
     @Test func normalizationKeepsTypeBoundariesAndEmbeddedNulls() {
@@ -56,7 +58,10 @@ struct CXXSymbolFilterTests {
             source: .image
         )
         let query = SymbolQuery(.init(name: "Example :: f( unsigned int )", language: .cxx))
-        let matches = SymbolIndex.matching([differentType, intended, sameDeclaration], query: query)
+        let matches = SymbolIndex.matching(
+            [differentType, intended, sameDeclaration],
+            query: query
+        )
         #expect(matches.map(\.address) == [1, 2])
     }
 

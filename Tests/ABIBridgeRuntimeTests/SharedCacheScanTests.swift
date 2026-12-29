@@ -240,7 +240,8 @@ struct SharedCacheScanTests {
     }
 
     @Test func memberValidationPreservesImageAndSharedCacheSearchScopes() throws {
-        let module = "MemberValidation_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
+        let module =
+            "MemberValidation_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
         let source = """
             public struct Counter {
                 public init() {}
@@ -409,20 +410,27 @@ struct SharedCacheScanTests {
         }
     }
 
-    @Test func batchLookupTraversesImageSymbolsOnceAndLeavesFallbacksLazy() throws {
+    @Test(arguments: [false, true])
+    func batchLookupTraversesImageSymbolsOnceAndLeavesFallbacksLazy(preferredLoaded: Bool) throws {
         let fixture = try FixtureLibrary()
         defer { fixture.cleanup() }
+        let preferred = try FixtureLibrary(
+            cxxSource: "namespace First::Fallback { int one() { return 42; } }"
+        )
+        defer { preferred.cleanup() }
         let address = UInt64(try fixture.address(kind: 0))
         let reads = Mutex(0)
         let names = [
-            "_ABIBatchValue",
+            "_ABIBatchFirst", "_ABIBatchValue",
             "__ZN5First7Counter3oneEv",
             "__ZN5First7Counter3twoEv",
             "__ZN5First9Different3oneEv",
             "__ZN5First8Fallback3oneEv",
         ]
+        let selector = ImageSelector.path(fixture.libraryURL)
+        let target = try #require(RuntimeSymbolResolver().images(matching: selector).first)
         let resolver = RuntimeSymbolResolver(capturingSharedCacheSymbols: { image, _, source in
-            guard source == .loaded else { return nil }
+            guard image == target, source == .loaded else { return nil }
             return SharedCacheSymbols.CapturedSymbols(
                 slide: 0,
                 readers: [
@@ -436,49 +444,73 @@ struct SharedCacheScanTests {
                 imageIdentity: image.identity
             )
         })
-        let selector = ImageSelector.path(fixture.libraryURL)
         let fallback = NativeDeclaration(name: "First::Fallback::one()", language: .cxx)
+        let preferredScope = ImageSelector.path(preferred.libraryURL)
+        let scopes: [ImageSelector] = [
+            preferredLoaded ? preferredScope : .framework(named: fixture.namespace), selector,
+        ]
+        let loading: ImageLoadingPolicy = preferredLoaded ? .loadedOnly : .ifNeeded
+        // The first shared-cache traversal in the batch is a fallback
+        // because the miss for its primary is already cached.
+        let absent = NativeDeclaration.c(.symbol("ABIBatchAbsent"))
+        #expect(throws: ABIResolutionError.declarationNotFound(absent)) {
+            try resolver.resolve(absent, in: selector, loading: .loadedOnly)
+        }
+        #expect(reads.withLock { $0 } == 1)
+        let direct = NativeDeclaration.c(.symbol("ABIBatchFirst"))
         let requests: [NativeSymbolRequest] = [
+            .init(fallback, in: [preferredScope, selector], loading: .loadedOnly),
+            .init(absent, fallbacks: [direct], in: [selector], loading: .loadedOnly),
+            // This alias already has shared-cache coverage from the direct
+            // request. It must not consume the scan for the other names.
+            .init(.c(.symbol(machOName: "_ABIBatchFirst")), in: scopes, loading: loading),
             .init(
                 .init(name: "ABIBatchValue", language: .c),
                 fallbacks: [fallback],
-                in: [selector],
-                loading: .loadedOnly
+                in: scopes,
+                loading: loading
             ),
             .init(
                 .init(name: "First::Counter::one()", language: .cxx),
                 alternatives: [.init(machOName: "__ZN5First7Counter3oneEv", language: .cxx)],
-                in: [selector],
-                loading: .loadedOnly
+                in: scopes,
+                loading: loading
             ),
             .init(
                 .init(name: "First::Counter::two()", language: .cxx),
-                in: [selector],
-                loading: .loadedOnly
+                in: scopes,
+                loading: loading
             ),
             .init(
                 .init(name: "First::Different::one()", language: .cxx),
-                in: [selector],
-                loading: .loadedOnly
+                in: scopes,
+                loading: loading
             ),
             .init(
                 .init(name: "First::Missing::one()", language: .cxx),
-                in: [selector],
-                loading: .loadedOnly
+                in: scopes,
+                loading: loading
             ),
         ]
         let results = resolver.resolve(requests)
-        for result in results.dropLast() {
+        let first = try results[0].get()
+        #expect(first.source == .image)
+        #expect(try results[1].get().declaration == direct)
+        #expect(try first.image.identity != results[1].get().image.identity)
+        for result in results.dropFirst().dropLast() {
             #expect(try result.get().address == address)
         }
         #expect(throws: ABIResolutionError.declarationNotFound(requests.last!.declaration)) {
             try results.last!.get()
         }
-        #expect(reads.withLock { $0 } == 1)
+        // The direct request covers the whole group when the loading
+        // policies agree. Otherwise each policy should need only one read.
+        let groupReads = 1 + (preferredLoaded ? 1 : 2)
+        #expect(reads.withLock { $0 } == groupReads)
         #expect(
             try resolver.resolve(fallback, in: selector, loading: .loadedOnly).address == address
         )
-        #expect(reads.withLock { $0 } == 2)
+        #expect(reads.withLock { $0 } == groupReads + 1)
     }
 
     @Test func concurrentLookupJoinsCapturedScan() async throws {
