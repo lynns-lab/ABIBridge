@@ -71,9 +71,13 @@ private func swiftOwnershipConversion<Wrapper, Value>(
     )
 }
 
-/// An explicit borrowed Swift argument, including a borrowed initializer argument. The encoded value remains owned by the bridge throughout the call.
+/// A Swift argument the callee borrows, including when the callee is an initializer.
+///
+/// The bridge keeps the encoded value alive until the call finishes.
 public struct NativeSwiftBorrowing<Value> {
+    /// The argument that stays alive for the duration of the call.
     public let value: Value
+    /// Wraps `value` for a borrowed parameter, such as an initializer argument declared `borrowing`.
     public init(_ value: Value) { self.value = value }
 }
 extension NativeSwiftBorrowing: SwiftConventionArgument {
@@ -100,7 +104,9 @@ extension NativeSwiftBorrowing: Sendable where Value: Sendable {}
 ///
 /// In a host callback, `value` owns the incoming argument; `NativeSwiftValue` takes its payload directly. Use an actual Swift representation: foreign value conversions cannot establish Swift destruction semantics.
 public struct NativeSwiftConsuming<Value> {
+    /// The value to transfer, or the argument received by an owning callback.
     public let value: Value
+    /// Marks `value` for transfer when the native call begins. Wrapping it alone does not consume it.
     public init(_ value: Value) { self.value = value }
 }
 extension NativeSwiftConsuming: SwiftConventionArgument {
@@ -147,6 +153,7 @@ extension NativeSwiftConsuming: Sendable where Value: Sendable {}
 public final class NativeSwiftInout<Value> {
     private let storage: NativeValueStorage
 
+    /// Creates an `inout` argument with the given initial value.
     public init(_ value: Value) {
         storage = NativeValueStorage(
             size: MemoryLayout<Value>.stride,

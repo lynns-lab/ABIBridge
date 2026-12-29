@@ -1,6 +1,6 @@
 # Calling Swift members
 
-Reuse a concrete type's metadata and symbol index for methods, initializers, and properties.
+Resolve an initializer, method, or property on a Swift type or an existing object.
 
 ## Bind an existing object
 
@@ -100,7 +100,7 @@ try unsafe start.unsafeInvoke(on: renderer)
 try unsafe stop.unsafeInvoke(on: renderer)
 ```
 
-Type lookup obtains the nominal descriptor and requests complete metadata. For a generic type, supply `genericArguments: [.type(String.self)]`, or the corresponding arguments and packs in outer-to-inner declaration order. Type handles retain their defining image and argument owners and remain valid after removeCachedResults(). Working symbol indexes are shared only while lookups are active.
+For a generic type, pass `genericArguments: [.type(String.self)]` or supply the arguments and packs in declaration order, from the outermost type inward. Lookup requests complete metadata. The type handle retains its defining image and argument owners even after `removeCachedResults()`.
 
 Concrete members capture the selected implementation. Lookup prefers declarations in the type's defining image, then searches extension-qualified implementations in loaded images, and then walks superclass declarations in each superclass's defining image. These calls do not perform virtual redispatch. Existing receiver metadata also supplies the context for concrete members declared by a generic superclass.
 
@@ -199,7 +199,7 @@ Lookup checks the native conformance before invocation and retains the protocol 
 
 ## Await type and member preparation
 
-Types and objects resolve member requests with async `resolve` and synchronous `resolveAndWait`. `ABIRuntime` uses the same pair for `.swift(.type(...))` requests. Async lookup moves search, metadata, and call preparation to a worker queue while the caller suspends. `AndWait` runs on the caller's thread or blocks while joining required work already running. Both reuse completed resolutions and call layouts; working indexes are shared while lookups are active. `ABIRuntime` and `NativeSwiftType` are `Sendable` classes and do not isolate their callers.
+Use `resolve` for asynchronous lookup or `resolveAndWait` to wait on the calling thread. Both work on types and objects. Use the same methods on ``ABIRuntime`` for `.swift(.type(...))` requests. Asynchronous lookup moves search, metadata resolution, and call preparation to a worker. Both forms reuse completed resolutions and call layouts.
 
 Use async resolution on `MainActor` without an earlier `prepare` call:
 
@@ -405,9 +405,15 @@ Writeback preserves the originating resource storage and implementation images w
 
 ## Names, scopes, and limits
 
-A label-only method name, such as `transform(_:)`, or a property name, such as `payload`, selects the declaration whose native parameter and result types accept the function metatype, including the class conversions described in <doc:SwiftFunctionInvocation>. Use a complete relative declaration when a wrapper has a different native name, such as `transform(Example.NativeValue) -> Example.NativeValue`; an accessor similarly uses `property.getter : Example.NativeValue` or `property.setter : Example.NativeValue`. Lookup then checks that each wrapper passes as the native type does, as described in <doc:SwiftFunctionInvocation#Use-a-wrapper-with-a-complete-declaration>. A complete declaration need not name the module of the extension that declares it. Operator names can omit fixity, such as `>(_:_:)`. If prefix and postfix implementations both match, lookup reports ambiguity; use `~~~ prefix(_:)` or a complete declaration to choose one.
+For a name like `transform(_:)` or `payload`, lookup matches the parameter and result types in your function signature. The class conversions in <doc:SwiftFunctionInvocation> also apply to members.
 
-Framework, executable-path, install-name, and retained-image overloads acquire explicit targets by default. Pass `loading: .loadedOnly` to retain inspection behavior; see <doc:ImageLoading>. The method or type handle keeps its implementation alive, and custom wrapper results retain their call's owners. Raw pointers remain borrowed.
+For a wrapper with a different native name, supply a complete relative declaration such as `transform(Example.NativeValue) -> Example.NativeValue`, `property.getter : Example.NativeValue`, or `property.setter : Example.NativeValue`. You can omit the module that defines the extension. See <doc:SwiftFunctionInvocation#Use-a-wrapper-with-a-complete-declaration> for the layout checks.
+
+Operator names can omit fixity, as in `>(_:_:)`. If both prefix and postfix forms match, specify the fixity, as in `~~~ prefix(_:)`, or use a complete declaration.
+
+By default, lookup acquires an explicitly selected image. Use `in: .image(image)` for a retained image and `loading: .loadedOnly` to skip loading and initialization. See <doc:ImageLoading>.
+
+A method or type handle keeps its implementation loaded. Custom wrapper results retain the call's owners. Raw pointers remain borrowed.
 
 The unsafe boundary requires the declaration's actual ownership, effects, and actor/thread contract. Generic metadata does not establish an unknown value's direct call layout; see <doc:ExplicitSwiftValues> and <doc:ManagedSwiftValues>.
 
@@ -424,4 +430,8 @@ let title = try unsafe method.unsafeInvoke()
 
 The provider module need not be importable. Lookup still requires the relevant method symbols; this does not reconstruct stripped implementations. Short label-only names and complete relative declarations are both accepted. The ordinary receiver/image lifetime and caller-supplied ABI contract remain unchanged.
 
-A requested signature can also name a private type: as an argument, a result, a closure parameter, a tuple element, an Optional payload, or a generic argument. The runtime spells a `private` or `fileprivate` type, a type local to a function, and a type nested in either through the address of an anonymous context, while declarations spell the private or local discriminator, so the two names differ. Where the names differ, lookup resolves the declared type to metadata and accepts the host type when it is the same metadata. It resolves a private declaration from the same evidence as a closure discriminator: the symbol of the type's nominal type descriptor, or the name that the type's anonymous context records in a `-g -Onone` build; see <doc:SwiftFunctionInvocation#Infer-struct-and-enum-conventions>. Without either, lookup throws ``ABIResolutionError/metadataUnavailable(_:)`` naming the missing evidence. A private type as an argument of a parameterized protocol existential, such as `any Collection<Point>`, is not matched yet ([#472](https://github.com/lynns-lab/ABIBridge/issues/472)). Pass such values as `NativeSwiftValue` or `NativeSwiftBorrowedValue`, which take their type from the declaration.
+A signature can name a private or local type in an argument, result, closure, tuple, optional, or generic argument. The runtime identifies such types and their nested types by an anonymous context address. The declaration uses a private or local discriminator instead. When those spellings differ, lookup compares the type metadata.
+
+Lookup needs the nominal type descriptor symbol or the context name recorded in a `-g -Onone` build. Without either, ``ABIResolutionError/metadataUnavailable(_:)`` identifies what's missing. See <doc:SwiftFunctionInvocation#Infer-struct-and-enum-conventions>.
+
+Lookup can't yet match a private type inside a parameterized existential such as `any Collection<Point>` ([#472](https://github.com/lynns-lab/ABIBridge/issues/472)). Use ``NativeSwiftValue`` or ``NativeSwiftBorrowedValue`` to take the type from the declaration.

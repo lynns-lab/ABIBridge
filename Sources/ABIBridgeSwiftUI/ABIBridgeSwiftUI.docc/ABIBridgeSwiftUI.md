@@ -1,12 +1,12 @@
 # ``ABIBridgeSwiftUI``
 
-Display native opaque SwiftUI results while retaining their values and implementation images.
+Display a SwiftUI view without importing the module that defines it.
 
 ## Overview
 
-``NativeSwiftView`` places a native view in a SwiftUI hierarchy or hosting controller. The provider's concrete type and module need not be importable.
+Use ``NativeSwiftView`` to place the result of a native factory in a SwiftUI hierarchy or hosting controller.
 
-See <doc:DisplayingNativeViews> for setup, ownership, and isolation. The core ABIBridge product is available separately without a SwiftUI dependency.
+See <doc:DisplayingNativeViews> for a complete example. If you only need lookup and invocation, use the core ABIBridge product.
 
 ## Topics
 

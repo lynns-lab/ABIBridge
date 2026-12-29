@@ -1,6 +1,6 @@
 # Passing inout and owned Swift arguments
 
-Describe each native Swift parameter's convention with a typed argument wrapper. Synchronous and async function, method, and initializer lookups use the same wrappers.
+Use argument wrappers to borrow, transfer, or mutate a Swift value during a native call.
 
 ## Mutate a typed buffer
 
@@ -23,6 +23,8 @@ The buffer owns its host value through native completion. Read or replace `value
 Native code has exclusive access throughout invocation, including suspension. During that interval, do not read, write, or pass an alias to the buffer. ``NativeSwiftInout`` is not Sendable; the caller maintains this exclusivity at the unsafe boundary.
 
 ## Choose ownership per parameter
+
+Match each wrapper to the native parameter. A wrapper describes how the callee takes its argument and cannot change that convention.
 
 | Signature argument | Native convention |
 | --- | --- |

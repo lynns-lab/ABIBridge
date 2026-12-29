@@ -1,6 +1,6 @@
 # Displaying native SwiftUI views
 
-Display a native opaque view with ``NativeSwiftView``.
+Wrap the result of a native `some View` factory in ``NativeSwiftView``.
 
 ## Add the product
 
@@ -12,7 +12,7 @@ Add the ABIBridgeSwiftUI product to your SwiftUI consumer:
 
 ## Load and display a view
 
-Resolve a native factory returning some View through ABIBridge, then create a ``NativeSwiftView`` on MainActor:
+Suppose a loaded module defines `func makePanel(_ title: String) -> some View`. Resolve it with `NativeSwiftValue` as its result type, then create the view on `MainActor`.
 
 ```swift
 import ABIBridge
@@ -29,15 +29,15 @@ func loadPanel(title: String) throws -> NativeSwiftView {
 }
 ```
 
-Place the result in your hierarchy, apply modifiers, or pass it to UIHostingController or NSHostingView. The provider's type and module need not be importable. Its type must conform to View, and the native declaration must match the supplied ABI.
+Place the result in your hierarchy, apply modifiers, or pass it to `UIHostingController` or `NSHostingView`. You don't need to import the provider's module. The arguments, return convention, and isolation must match the factory's declaration.
 
 ## Preserve ownership and isolation
 
-Copies of NativeSwiftView share an immutable owner that retains the opaque storage and implementation images. You may release the original result and call handle after construction. The erased view is destroyed before its implementation images are released.
+Copies of ``NativeSwiftView`` share the native result and keep its implementation images loaded. You can release the original result and call handle after construction. The view releases its content before releasing those images.
 
-Construction and body evaluation are MainActor-isolated. NativeSwiftView is not Sendable; hidden views may have further thread or actor requirements. Keep the view or its host alive for the UI lifetime. Values extracted separately from the original opaque result still need their own code owners.
+Create and display the view on `MainActor`. Keep the view or its host alive while the UI is visible. If you extract another value from the opaque result, retain any code it needs separately.
 
-For a result that does not conform to View, construction throws ABIInvocationError.incompatibleValue with the actual runtime type. The original result remains usable.
+If the result doesn't conform to `View`, the initializer throws `ABIInvocationError.incompatibleValue` with the actual runtime type. If it can't access or copy the result, it throws `NativeSwiftValueError`. Both failures leave the original result unchanged.
 
 ## Supported integration paths
 

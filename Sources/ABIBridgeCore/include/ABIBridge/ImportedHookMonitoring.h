@@ -18,9 +18,13 @@ typedef struct {
 } ABIImportedImageUpdate;
 typedef void (*ABIImportedImageHandler)(void *context, ABIImportedImageUpdate update);
 
-/// Monitors current and subsequently loaded importers asynchronously. Unloaded explicit scopes are valid. onImageUpdate reports per-image installation and removal; onFailure reports invocation errors. Both handlers are required. Constructor calls and short-lived loads that disappear before observation are not guaranteed to be intercepted. Neither scope loads missing images. Images that cannot yet be acquired wait for readiness before installation.
+/// Applies a callback asynchronously to matching images as they load.
 ///
-/// Context ownership follows ABIInstallImportedFunctionHook. If preparation fails, returns null with an owned failure. Updates may start before return.
+/// Both handlers are required. `onImageUpdate` reports installation and removal for each image. The failure handler reports invocation errors. Updates can arrive before this call returns.
+///
+/// Neither scope loads missing images. An explicit scope can name an unloaded image. Installation waits until the image can be retained and can miss constructors or short-lived loads.
+///
+/// Context ownership follows `ABIInstallImportedFunctionHook`. Preparation failure returns null and an owned failure.
 ABIImportedHookMonitor *ABIMonitorImportedFunction(const ABIDeclaration *, ABIImageSelector importer,
     const ABIImageSelector *provider, const ABIValueType *result, const ABIValueType *const *parameters,
     size_t count, void *context, ABIImportedCallback, ABIImportedFailureHandler,
@@ -28,7 +32,9 @@ ABIImportedHookMonitor *ABIMonitorImportedFunction(const ABIDeclaration *, ABIIm
 /// Stops observation and disables new callback entries without waiting for loader work or in-flight calls. Pending preparation may publish an inert pass-through entry before retiring. Published image/code leases remain process-lived, following the ordinary imported-hook lifetime contract.
 void ABIInvalidateImportedHookMonitor(ABIImportedHookMonitor *);
 void ABIReleaseImportedHookMonitor(ABIImportedHookMonitor *);
-/// Owned immutable snapshot of the latest observed selected-image outcomes. Invalidated monitors keep their final snapshot. Installed hooks can still be invalidated or displaced after this copy. Free with its release.
+/// Copies the latest result for each observed image.
+///
+/// An invalidated monitor keeps its final snapshot. A hook can become inactive or displaced after the copy. Release the snapshot with `ABIReleaseImportedImageList`.
 ABIImportedImageList *ABIImportedHookMonitorCopyImages(const ABIImportedHookMonitor *);
 size_t ABIImportedImageListGetCount(const ABIImportedImageList *);
 ABIImportedImageUpdate ABIImportedImageListGetImage(const ABIImportedImageList *, size_t index);

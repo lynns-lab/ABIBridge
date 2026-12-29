@@ -163,17 +163,14 @@ public final class NativeObject {
         return NativeBoundSwiftMethod(method: method, receiver: object)
     }
 
-    /// Resolves an instance member of this object's Swift type without
-    /// blocking the caller's executor, and binds this object.
+    /// Resolves a Swift instance member asynchronously and binds it to this object.
     ///
     /// Lookup and preparation run on a worker. The receiver and bound handle
-    /// stay in the caller's isolation domain; lookup does not invoke the
-    /// member.
+    /// stay in the caller's isolation domain. Lookup doesn't invoke the member.
     ///
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable method bound to this object.
-    /// - Throws: The same lookup, representation, and preparation errors as
-    ///   synchronous resolution.
+    /// - Throws: An error if lookup fails, the representation is unsupported, or the call can't be prepared.
     public nonisolated(nonsending) func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftInstanceMemberRequest<Signature>>
     ) async throws -> NativeBoundSwiftMethod<Signature> {
@@ -201,14 +198,12 @@ public final class NativeObject {
         try swiftType().resolveAndWait(request)
     }
 
-    /// Resolves an initializer, or a static or class member, of this object's
-    /// Swift type without blocking the caller's executor.
+    /// Resolves an initializer or type member asynchronously on this object's Swift type.
     ///
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable function retaining the type and the member's
-    ///   implementation images.
-    /// - Throws: The same lookup, representation, and preparation errors as
-    ///   synchronous resolution.
+    /// implementation images.
+    /// - Throws: An error if lookup fails, the representation is unsupported, or the call can't be prepared.
     public nonisolated(nonsending) func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftTypeMemberRequest<Signature>>
     ) async throws -> NativeSwiftFunction<Signature> {
@@ -246,19 +241,13 @@ public final class NativeObject {
         )
     }
 
-    /// Resolves an Objective-C message for this receiver, preparing its image
-    /// and call ABI away from the caller's executor.
+    /// Resolves an Objective-C message asynchronously and binds it to this receiver.
     ///
-    /// Receiver-specific dynamic resolution and forwarding-signature callbacks
-    /// stay on the caller's executor to honor its isolation. The receiver and
-    /// returned bound handle never move to the worker. Image acquisition and
-    /// signature decoding run on the worker; shared call interfaces join any
-    /// preparation already in progress. Invocation remains an explicit
-    /// operation on the caller's executor.
+    /// Dynamic resolution and forwarding callbacks run on the caller's executor. The receiver and returned handle stay there. A worker acquires the image, decodes the signature, and prepares or reuses the call interface.
     ///
     /// - Parameter request: The message and its ownership options.
     /// - Returns: A method retaining this receiver.
-    /// - Throws: The same resolution errors as synchronous resolution.
+    /// - Throws: A lookup, signature, or image error.
     public nonisolated(nonsending) func resolve<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>
     ) async throws -> NativeBoundObjCMethod<Result, repeat each Argument> {

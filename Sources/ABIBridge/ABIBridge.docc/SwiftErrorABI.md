@@ -1,6 +1,6 @@
 # Calling throwing Swift implementations
 
-Include the declaration's native error type in the function metatype. The same API accepts nonthrowing functions, untyped `throws`, and concrete `throws(Failure)`.
+Match the function type to the native declaration's error type, including untyped `throws` and typed `throws(Failure)`.
 
 ```swift
 let load = try ABIRuntime.shared.resolveAndWait(.swift(.function(

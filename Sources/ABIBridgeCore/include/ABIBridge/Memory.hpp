@@ -30,7 +30,9 @@ struct memory_read_result final {
     bool is_complete() const noexcept { return status == memory_read_status::complete; }
 };
 
-/// A bounded current-process address range, not a promise of readable memory. Copies retain the optional owner. The caller supplies allocation bounds, pointee ownership, and synchronization; retaining an owner alone does not prevent its storage from moving or being destroyed explicitly.
+/// A range of addresses in the current process.
+///
+/// Copies retain the optional owner. The caller supplies allocation bounds and synchronizes access. Retaining the owner alone can't prevent storage from moving or being destroyed explicitly. Check each read's result before using its bytes.
 class memory_region final {
 public:
     /// Throws invalid_argument if the half-open address range overflows.

@@ -75,20 +75,29 @@ public struct NativeSwiftClosure<Signature> {
 
     init(call: SwiftClosureCall) { self.call = call }
 
-    /// Retains an owned reference to this closure's captured state and code. A borrowed callback input must still be active and have a native @escaping declaration. Copying a nonescaping input throws; ordinary assignment keeps the original borrow scope. Preparing native code ownership can also throw.
+    /// Returns a closure that owns its captured state and keeps its code loaded.
+    ///
+    /// When a callback borrows an `@escaping` closure, call this method before the callback returns. Assignment alone keeps the original borrow scope.
+    ///
+    /// - Throws: An error if the borrow expired, the input is nonescaping, or the bridge can't retain the code.
     public func copy() throws -> Self {
         if case .borrowed(_, let copy, _, _) = call { return Self(call: try copy()) }
         if case .failure(let error) = call { throw error }
         return self
     }
 
-    /// Creates a synchronous callback whose Sendable body may escape into native storage. The body must be safe on the native caller's thread, including concurrent calls. Its original declared errors are returned to native code. Native entry preparation occurs on the first invocation or publication.
+    /// Creates a synchronous callback that native code can retain.
+    ///
+    /// The `@Sendable` body can run concurrently on different calling threads. It returns declared errors to native code. The bridge prepares the entry point on first use.
     public init<Result, Failure: Error, each Argument>(
         _ body: @escaping @Sendable (repeat each Argument) throws(Failure) -> Result
     ) throws where Signature == (repeat each Argument) throws(Failure) -> Result {
         try self.init(scopedBody: body)
     }
 
+    /// Creates a synchronous `@Sendable` callback that native code can retain.
+    ///
+    /// The body can run concurrently on different calling threads.
     @_disfavoredOverload
     public init<Result, Failure: Error, each Argument>(
         _ body: @escaping @Sendable (repeat each Argument) throws(Failure) -> Result
@@ -96,7 +105,9 @@ public struct NativeSwiftClosure<Signature> {
         try self.init(scopedBody: body)
     }
 
-    /// Borrows a caller-isolated body for a synchronous native nonescaping parameter. Neither native code nor `use` may retain or return the callback. The caller must keep native invocations on the body's executor; this operation performs no executor hop.
+    /// Borrows a caller-isolated closure for a synchronous, nonescaping native parameter.
+    ///
+    /// Keep every invocation on the body's executor. Neither native code nor `use` may retain or return the callback.
     @unsafe public static func withUnsafeNonescaping<Output, Result, each Argument>(
         _ body: (repeat each Argument) -> Result,
         _ use: (Self) throws -> Output
@@ -104,7 +115,9 @@ public struct NativeSwiftClosure<Signature> {
         try withoutActuallyEscaping(body) { escaped in try use(Self(scopedBody: escaped)) }
     }
 
-    /// Borrows a Sendable body while preserving that attribute in the native signature. The callback remains nonescaping and synchronous; all native calls must finish before `use` returns. This operation performs no executor hop.
+    /// Borrows an `@Sendable` closure for a synchronous, nonescaping native parameter.
+    ///
+    /// All native calls must finish before `use` returns. The bridge invokes the body on the calling thread.
     @_disfavoredOverload
     @unsafe public static func withUnsafeNonescaping<Output, Result, each Argument>(
         _ body: @Sendable (repeat each Argument) -> Result,
@@ -200,7 +213,9 @@ public struct NativeSwiftClosure<Signature> {
         )
     }
 
-    /// Calls the retained native closure. Native errors are surfaced as NativeSwiftError. The caller satisfies the native signature's ABI, ownership, and actor/thread requirements.
+    /// Calls the native closure on the current thread.
+    ///
+    /// Honor the closure's ABI, ownership, and isolation requirements. The bridge wraps errors thrown by the native closure in ``NativeSwiftError``.
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -209,6 +224,9 @@ public struct NativeSwiftClosure<Signature> {
         return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
 
+    /// Calls the native closure with its `@Sendable` signature.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -226,7 +244,7 @@ public struct NativeSwiftClosure<Signature> {
         let (storage, prepared) = try call.resolvedSynchronous()
         return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
-    /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
+    /// Passes the closure's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -240,7 +258,7 @@ public struct NativeSwiftClosure<Signature> {
         )
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
+    /// Passes the closure's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -254,7 +272,7 @@ public struct NativeSwiftClosure<Signature> {
         )
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
+    /// Passes the `MainActor` closure's result to `body` for the duration of the call.
     @MainActor
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,

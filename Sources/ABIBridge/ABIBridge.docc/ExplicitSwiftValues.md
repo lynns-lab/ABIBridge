@@ -1,10 +1,12 @@
 # Declaring a managed Swift value layout
 
-Adopt ``ABIBridgeSwiftValue`` when an importable Swift struct or enum has an established calling convention that ABIBridge cannot infer from its metadata, or to state that convention explicitly. Describe its fixed or formally indirect ABI once; the compiler handles copying, transfer, and destruction.
+Describe how an imported Swift struct or enum passes arguments and results when the runtime can't infer its layout.
 
 ## Declare and call a managed struct
 
-For a frozen native value containing an object reference followed by a Double:
+Adopt ``ABIBridgeSwiftValue`` to specify a fixed or formally indirect ABI. The compiler still copies, transfers, and destroys the Swift value.
+
+In this example, the native type is a frozen struct containing an object reference followed by a `Double`.
 
 ```swift
 extension Sample.Record: ABIBridgeSwiftValue {
@@ -26,7 +28,7 @@ The frontend passes the described components in Swift registers and stack storag
 
 ## Describe enums and padding
 
-A fixed multi-payload enum needs an established payload and tag layout. For the fixture's Int64, object-reference, and empty cases, the descriptor uses pointer-width integer chunks covering a 64-bit payload, followed by a UInt8 tag:
+Verify the payload and tag layout before describing a multi-payload enum. In this example, `Sample.Choice` has an `Int64` case, an object-reference case, and an empty case. The descriptor represents the 64-bit payload with pointer-sized integers followed by a `UInt8` tag.
 
 ```swift
 extension Sample.Choice: ABIBridgeSwiftValue {

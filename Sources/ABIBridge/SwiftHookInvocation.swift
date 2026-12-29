@@ -138,6 +138,8 @@ final class SwiftHookFrame {
 /// The next implementation of a concrete Swift function, scoped to one callback.
 ///
 /// Later hooks wrap earlier hooks. `proceed` traverses that snapshot and then calls the captured predecessor with the incoming Swift context. It does not resolve the source declaration again. Saving this value preserves diagnostics, but does not extend its call frame or retain callback captures after return. Synchronous continuations stay on the entering thread. Async continuations remain valid across suspension on the same Swift task until the callback ends.
+///
+/// If the native implementation throws, `proceed` throws ``NativeSwiftError``. Use ``NativeSwiftError/withUnderlyingError(_:)`` to inspect the original error.
 public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible {
     let frame: SwiftHookFrame
     let prepared: SwiftCallValues
@@ -148,8 +150,11 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
     /// A cached description that does not read native state or format argument objects.
     public let description: String
 
-    /// Calls the next implementation with replacement arguments and returns its value. Reference arguments retain their ordinary identity, so edits to their properties are visible to subsequent callbacks and native code.
-    /// - Throws: Scope, argument/result conversion, or continuation errors.
+    /// Calls the next implementation with the supplied arguments.
+    ///
+    /// Reference arguments keep their identity. Later callbacks and the native implementation see changes to the same objects.
+    ///
+    /// - Throws: ``NativeSwiftError`` if the native implementation throws, or an error if the callback expired, the thread is wrong, or the arguments or result can't be converted.
     public func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -157,6 +162,7 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
         try invoke(repeat each values)
     }
 
+    /// Calls the next implementation on the calling thread.
     public func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -164,7 +170,9 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
         try invoke(repeat each values)
     }
 
-    /// Awaits the captured predecessor on this callback's native task. The continuation remains usable across suspension until the callback returns.
+    /// Awaits the next implementation on this callback's task.
+    ///
+    /// You can suspend before or during `proceed`. The continuation expires when the callback returns.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -173,6 +181,7 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
         try await invokeAsync(repeat each values)
     }
 
+    /// Awaits the next implementation on this callback's task.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -181,6 +190,7 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
         try await invokeAsync(repeat each values)
     }
 
+    /// Awaits the next implementation on this callback's task.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -189,6 +199,7 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
         try await invokeAsync(repeat each values)
     }
 
+    /// Awaits the next implementation on this callback's task.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument

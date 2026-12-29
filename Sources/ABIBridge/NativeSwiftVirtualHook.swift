@@ -96,6 +96,9 @@ extension NativeSwiftMethod {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts calls through the method's class or witness table entry.
+    ///
+    /// The callback runs on the calling thread. Use `proceed` before the callback returns. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -109,7 +112,7 @@ extension NativeSwiftMethod {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
-    /// Installs a virtual callback for a method with a caller-supplied MainActor contract.
+    /// Intercepts virtual calls to a method whose callers must enter on `MainActor`.
     ///
     /// Background calls report `wrongThread` and bypass this callback before decoding arguments or the receiver. No actor hop occurs; `onFailure` must remain safe on any entering thread. Other scope/lifetime rules match `hookVirtualCalls`.
     @_transparent
@@ -125,6 +128,9 @@ extension NativeSwiftMethod {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs a synchronous `MainActor` callback for the method's class or witness table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -191,7 +197,11 @@ extension NativeSwiftMethod {
 }
 
 extension NativeSwiftMethod {
-    /// Intercepts an asynchronous entry on the incoming Swift task. The callback and `proceed` may suspend; cancellation and task-local values follow that task. Invalidation leaves entered snapshots alive until return. Unrepresentable failures preserve the latest native outcome, or continue with unchanged arguments when no predecessor has completed.
+    /// Intercepts async calls through a class or protocol witness table entry.
+    ///
+    /// The callback and `proceed` share the incoming task's cancellation state and task-local values across suspension. Invalidating the hook lets active calls finish.
+    ///
+    /// If a callback error can't reach the caller through the native signature, the bridge preserves the last completed result or error. If `proceed` hasn't completed, the next implementation receives the original arguments.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -205,6 +215,9 @@ extension NativeSwiftMethod {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts async calls through the method's class or witness table entry.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -218,6 +231,9 @@ extension NativeSwiftMethod {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts `@concurrent` calls through the method's class or witness table entry.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -231,6 +247,9 @@ extension NativeSwiftMethod {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts `@concurrent` calls through the method's class or witness table entry.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -259,6 +278,9 @@ extension NativeSwiftMethod {
         return try await installVirtualHook(retaining: owner, prepared: prepared)
     }
 
+    /// Installs an async `MainActor` callback for the method's class or witness table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -272,6 +294,9 @@ extension NativeSwiftMethod {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs an async `MainActor` callback for the method's class or witness table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -285,6 +310,9 @@ extension NativeSwiftMethod {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs an async `MainActor` callback for the `@concurrent` method's class or witness table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -298,6 +326,9 @@ extension NativeSwiftMethod {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs an async `MainActor` callback for the `@concurrent` method's class or witness table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -365,6 +396,9 @@ extension NativeSwiftFunction {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts calls through the class member or protocol requirement's table entry.
+    ///
+    /// The callback runs on the calling thread. Use `proceed` before the callback returns. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -378,7 +412,7 @@ extension NativeSwiftFunction {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
-    /// Installs a virtual callback for a class member with a caller-supplied MainActor contract.
+    /// Intercepts virtual calls to a class member whose callers must enter on `MainActor`.
     ///
     /// Background calls report `wrongThread` and bypass this callback before decoding arguments. No actor hop occurs; `onFailure` must remain safe on any entering thread. Other scope/lifetime rules match `hookVirtualCalls`.
     @_transparent
@@ -394,6 +428,9 @@ extension NativeSwiftFunction {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs a synchronous `MainActor` callback for the class member or protocol requirement's table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -460,7 +497,11 @@ extension NativeSwiftFunction {
 }
 
 extension NativeSwiftFunction {
-    /// Intercepts an asynchronous class member's virtual entry on the incoming Swift task. The callback and `proceed` may suspend; cancellation and task-local values follow that task. Invalidation leaves entered snapshots alive until return. Unrepresentable failures preserve the latest native outcome, or continue with unchanged arguments when no predecessor has completed.
+    /// Intercepts async calls through a class or protocol witness table entry.
+    ///
+    /// The callback and `proceed` share the incoming task's cancellation state and task-local values across suspension. Invalidating the hook lets active calls finish.
+    ///
+    /// If a callback error can't reach the caller through the native signature, the bridge preserves the last completed result or error. If `proceed` hasn't completed, the next implementation receives the original arguments.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -474,6 +515,9 @@ extension NativeSwiftFunction {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts async calls through the class member or protocol requirement's table entry.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -487,6 +531,9 @@ extension NativeSwiftFunction {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts `@concurrent` calls through the class member or protocol requirement's table entry.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -500,6 +547,9 @@ extension NativeSwiftFunction {
         try await _hookVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Intercepts `@concurrent` calls through the class member or protocol requirement's table entry.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookVirtualCalls<Result, Failure: Error, each Argument>(
@@ -528,6 +578,9 @@ extension NativeSwiftFunction {
         return try await installVirtualHook(retaining: owner, prepared: prepared)
     }
 
+    /// Installs an async `MainActor` callback for the class member or protocol requirement's table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -541,6 +594,9 @@ extension NativeSwiftFunction {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs an async `MainActor` callback for the class member or protocol requirement's table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -554,6 +610,9 @@ extension NativeSwiftFunction {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs an async `MainActor` callback for the class member or protocol requirement's table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,
@@ -567,6 +626,9 @@ extension NativeSwiftFunction {
         try await _hookMainActorVirtualCalls(retaining: owner, onFailure: onFailure, body: body)
     }
 
+    /// Installs an async `MainActor` callback for the class member or protocol requirement's table entry.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor public func hookMainActorVirtualCalls<Result, Failure: Error, each Argument>(
         retaining owner: (any Sendable)? = nil,

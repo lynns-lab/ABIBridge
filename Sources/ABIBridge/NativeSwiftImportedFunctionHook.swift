@@ -31,7 +31,7 @@ private func prepareSwiftImportedHandler<Signature, Result, each Argument>(
 }
 
 extension SymbolResolver {
-    /// The importing references to the code that calls of `entry` run.
+    /// Finds the import slots that call the selected entry.
     func swiftHookSelection(
         entry: SwiftEntry,
         importer: ImageSelector,
@@ -91,6 +91,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Intercepts calls to this function through the selected imports.
+    ///
+    /// The callback runs on the calling thread. Use `proceed` before the callback returns. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -114,7 +117,7 @@ extension NativeSwiftFunction {
 
     /// Intercepts imports whose native callers are required to enter on MainActor.
     ///
-    /// This is a caller-supplied isolation contract, not an executor hop. Background entry reports `wrongThread` and bypasses this callback before decoding its Swift arguments. `onFailure` must also be safe on background threads. Import selection, failure recovery and lifetime match `hookImportedCalls`.
+    /// The caller must already be on `MainActor`. Background entry reports `wrongThread` and bypasses this callback before decoding its Swift arguments. `onFailure` must also be safe on background threads. Import selection, failure recovery and lifetime match `hookImportedCalls`.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -137,6 +140,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Installs a synchronous `MainActor` callback for imports of this function in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -259,7 +265,11 @@ extension NativeSwiftFunction {
 }
 
 extension NativeSwiftFunction {
-    /// Intercepts an asynchronous entry on the incoming Swift task. The callback and `proceed` may suspend; cancellation and task-local values follow that task. Invalidation leaves entered snapshots alive until return. Unrepresentable failures preserve the latest native outcome, or continue with unchanged arguments when no predecessor has completed.
+    /// Intercepts async calls to this function through the selected imports.
+    ///
+    /// The callback and `proceed` share the incoming task's cancellation state and task-local values across suspension. Invalidating the hook lets active calls finish.
+    ///
+    /// If a callback error can't reach the caller through the native signature, the bridge preserves the last completed result or error. If `proceed` hasn't completed, the next implementation receives the original arguments.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -281,6 +291,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Intercepts async calls to this function through the selected imports.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -302,6 +315,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Intercepts `@concurrent` calls to this function through the selected imports.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -323,6 +339,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Intercepts `@concurrent` calls to this function through the selected imports.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -366,6 +385,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this function in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -388,6 +410,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this function in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -410,6 +435,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this `@concurrent` function in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -432,6 +460,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this `@concurrent` function in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftFunctionHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(

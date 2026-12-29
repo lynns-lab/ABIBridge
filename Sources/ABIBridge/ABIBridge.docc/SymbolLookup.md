@@ -113,7 +113,7 @@ let (type, render) = try await runtime.prepare { runtime in
 }
 ```
 
-The asynchronous closure stays on the caller's actor; each `resolve` still performs its search on a worker. Use a batch for related preparation, and invoke the returned handles when needed. Both overloads release their search indexes after the last overlapping batch or lookup finishes, including on error, while retaining completed resolutions for later requests.
+The async closure stays on the caller's actor. Each `resolve` runs its search on a worker. Both forms of `prepare` share indexes during the batch and retain completed resolutions for later requests. See <doc:SymbolLookup#Cache-and-loader-lifetime>.
 
 ## Describe the declaration
 
@@ -150,7 +150,11 @@ The runtime searches loaded symbol tables and exports first. If no definition ma
 
 Available images can yield a match while unrelated images are still initializing. If no match is found and some registered images remain unavailable, lookup throws `ABIResolutionError.imageUnavailable`. Partial scopes are not cached, even in a batch: initializer completion leaves the catalog revision unchanged. A later lookup can discover that image or new ambiguity without a cache reset.
 
-Distinct available definitions at the same lookup level produce `ABIResolutionError.ambiguousDeclaration`. The Swift compiler gives each module that uses an extended existential type or an imported type its own copy of the type's shape or descriptor. Lookup returns one copy when the Swift runtime takes all of them for one record: shapes with the same existential type, or descriptors that are not marked unique and have the same kind, parents, and name. Copies that the runtime tells apart remain ambiguous, and the error lists each copy's image and address. A matching name whose address is outside the requested executable or data storage produces `ABIResolutionError.invalidAddress`. The containing section range does not establish the size of a function or value. Thread-local descriptors and storage templates are rejected because they do not provide an ordinary process-wide variable address.
+Multiple definitions at the same level throw ``ABIResolutionError/ambiguousDeclaration(_:candidates:)``. The candidates can be image paths or declaration names, depending on the lookup.
+
+Swift can emit copies of an extended existential shape or an imported type descriptor in several modules. Lookup treats copies as one definition when the runtime does. This includes shapes for the same existential type and nonunique descriptors with the same kind, parents, and name. When the runtime treats the records as distinct, the ambiguity error lists the image and address of each record.
+
+A match outside the requested code or data storage throws ``ABIResolutionError/invalidAddress``. A section's bounds don't tell you the size of a function or value. Thread-local descriptors and storage templates don't provide a process-wide variable address.
 
 Shared-cache files are optional lookup sources, selected using cache and image identity rather than a particular OS build number. Their presence and readability vary by platform and installation. Missing local symbol metadata can leave a declaration unresolved.
 
@@ -216,7 +220,9 @@ See <doc:NativeInspection> for C++ adoption and retention. These operations keep
 
 ``ABIRuntime/shared`` keeps one set of caches for the whole process. A runtime created with ``ABIRuntime/init()`` finds the same declarations and keeps its own caches and the image leases they hold, so a component can release what it cached while other code keeps its results. Swift type and function handles keep using the runtime that resolved them when they look up members or install hooks.
 
-Search indexes and decoded symbol tables live while lookups are active and for one second after the last one finishes. Use `runtime.prepare { runtime in ... }` to share those indexes across a batch of resolutions. A lookup or batch that starts within that second reuses them, so preparation split into several batches builds each image's tables once. They are released when no lookup has run for one second, including after a batch throws; a worker then frees their tables, so no lookup waits for that cleanup. Lookups of one image wait for each other while its tables are built, but lookups in other images, completed results, and cache removal do not. Completed symbol and Swift resolutions, type handles, and native call interfaces remain cached, so repeating the same request can reuse its result outside the batch. Image changes still invalidate affected results.
+Use `runtime.prepare { runtime in ... }` to share search indexes and decoded symbol tables across a batch. The runtime schedules cleanup after one second with no active lookup or batch, even if the last one threw. A new lookup within that second reuses the indexes. Concurrent lookups of the same image can wait for its tables to finish building.
+
+Completed symbol and Swift resolutions, type handles, and native call interfaces can outlive the indexes. You can reuse a completed result outside the batch until an image change or explicit removal invalidates it.
 
 Call `runtime.removeCachedResults()` to release that runtime's resolver indexes, Swift type cache, and completed Swift resolutions. Existing image, symbol, and callable handles stay valid, as do resolutions already in progress; subsequent lookups prepare new results. Results from an older cache generation are not republished after removal. The native call-interface cache, the image catalog, and inferred Swift value conventions belong to the process and remain available. Installed hooks stay in place. Known Swift classes reuse their defining image while it remains retained.
 
@@ -228,7 +234,9 @@ runtime.removeCachedResults(in: [.symbolLookup])
 
 This releases search indexes and symbol lookup results while preserving prepared Swift calls and type handles for reuse. Use `.swiftResolutions` to remove completed callable and key-path resolutions, or `.swiftTypes` to remove cached type lookups. These selections do not invalidate handles already held by callers. An empty set removes nothing.
 
-A ``NativeRequest`` describes a type, callable or key path to resolve. Equivalent Swift function and member requests reuse completed handles while their runtime remains alive, including handles prepared by a `prepare` closure whose result was discarded. Internal cache keys include the signature, generic arguments, declaration and ABI options, and lookup type or acquired image identities. Requests retain their existing public interface without a `Hashable` conformance. Other lookup families reuse completed symbols and native call interfaces. Prepared import and virtual-entry indexes retain their own resources; working symbol indexes are shared only by active lookups.
+Equivalent Swift function and member requests reuse completed handles in the same runtime. This works even if you discarded the return value of `prepare`. Lookup accounts for the signature, generic arguments, declaration, ABI options, and the selected type or images.
+
+Other lookups can reuse resolved symbols and native call interfaces. Prepared import and virtual table entries keep their own resources.
 
 Each explicit image scope is acquired before cache lookup, so loading policies and retargeted filesystem paths still apply. A catalog change checks the added images against each cached lookup; unrelated additions preserve its completed preparation, while competing declarations require a new resolution. Removing an image required by a lookup also invalidates it. Partial catalog searches and failed callable resolutions are not cached. A captured class or witness slot is checked before returning its cached handle; changing that slot causes a new resolution. Previously returned handles keep their captured implementation.
 

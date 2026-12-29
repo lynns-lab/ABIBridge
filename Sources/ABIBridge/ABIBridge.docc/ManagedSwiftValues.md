@@ -1,6 +1,6 @@
 # Working with managed Swift values
 
-Use a compiled adapter for managed Swift values whose calling convention is not described by the direct Swift frontend.
+Build a compiled adapter when you can't describe a Swift value's calling convention directly.
 
 ## Choose the invocation boundary
 

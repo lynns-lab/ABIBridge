@@ -45,7 +45,7 @@ struct SwiftHookReceiverView: Sendable {
 
 /// A scoped Swift receiver and continuation for an intercepted instance method.
 ///
-/// Access requires an active callback and the original thread for synchronous signatures or the same Swift task for asynchronous signatures. Copied diagnostic metadata remains readable after return; a saved invocation does not preserve its native frame or captures. `proceed` does not redispatch.
+/// Access requires an active callback and the original thread for synchronous signatures or the same Swift task for asynchronous signatures. Copied diagnostic metadata remains readable after return; a saved invocation does not preserve its native frame or captures. `proceed` calls the next implementation without dispatching the method again. If the native method throws, `proceed` throws ``NativeSwiftError``.
 public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
     let frame: SwiftHookFrame
     let prepared: SwiftCallValues
@@ -75,6 +75,7 @@ public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
         try invoke(repeat each values)
     }
 
+    /// Calls the next implementation with the incoming receiver on the calling thread.
     public func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -82,7 +83,9 @@ public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
         try invoke(repeat each values)
     }
 
-    /// Awaits the captured predecessor on this callback's native task. The continuation remains usable across suspension until the callback returns.
+    /// Awaits the next implementation on this callback's task.
+    ///
+    /// You can suspend before or during `proceed`. The continuation expires when the callback returns.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -91,6 +94,7 @@ public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
         try await invokeAsync(repeat each values)
     }
 
+    /// Awaits the next implementation with the incoming receiver on this callback's task.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -99,6 +103,7 @@ public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
         try await invokeAsync(repeat each values)
     }
 
+    /// Awaits the next implementation with the incoming receiver on this callback's task.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -107,6 +112,7 @@ public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
         try await invokeAsync(repeat each values)
     }
 
+    /// Awaits the next implementation with the incoming receiver on this callback's task.
     @_transparent
     public nonisolated(nonsending) func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument

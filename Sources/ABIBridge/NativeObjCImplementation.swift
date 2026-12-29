@@ -219,7 +219,7 @@ extension ABIRuntime {
     ///     valid.
     /// - Returns: A reusable implementation with no retained receiver
     ///   instance.
-    /// - Throws: The same errors as synchronous resolution.
+    /// - Throws: A lookup, signature, or image error, or an error if the method has no supported implementation.
     public nonisolated(nonsending) func resolve<Result, each Argument>(
         _ request: NativeRequest<NativeObjCImplementationRequest<Result, repeat each Argument>>,
         on type: AnyClass,

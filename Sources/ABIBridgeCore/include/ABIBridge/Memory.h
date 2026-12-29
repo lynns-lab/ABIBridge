@@ -27,11 +27,13 @@ typedef struct ABIMemoryReadResult {
     int32_t systemError;
 } ABIMemoryReadResult;
 
-/// Copies current-process bytes without directly dereferencing the source.
+/// Copies a range of bytes in the current process.
 ///
-/// The destination must be writable for byteCount bytes and must not overlap the source. Only the returned prefix is valid; the rest is unspecified. A zero-length read succeeds without accessing either address (destination may be NULL). Nonempty wrapping ranges or NULL destinations are invalid.
+/// Supply a writable destination of at least `byteCount` bytes that doesn't overlap the source. A zero-length read succeeds without accessing either address. A nonempty range that wraps or a null destination for a nonempty read is invalid.
 ///
-/// Reads stop at the first failed page and preserve previously copied pages. This is not an atomic snapshot: callers provide synchronization if needed. Neither a successful read nor a copied pointer proves object validity, ownership, or continued readability. No other process can be selected.
+/// Reading stops at the first failed page. Use only the prefix whose size the result reports. The remaining destination bytes are unspecified.
+///
+/// Synchronize with writers if you need a consistent snapshot. A successful read doesn't prove object validity, ownership, or continued readability.
 ABIMemoryReadResult ABIReadMemory(uintptr_t address, size_t byteCount, void *destination);
 
 #ifdef __cplusplus

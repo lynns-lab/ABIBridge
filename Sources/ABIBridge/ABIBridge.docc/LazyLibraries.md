@@ -67,4 +67,4 @@ The C interface in `Inspection.h` supplies `ABICopyLazyLibrariesForImage` and `A
 
 Use symbol resolution to obtain callable handles. These diagnostics omit binding locations and live chains, which dyld can overwrite concurrently. Loaded or prebound entries may have lost their original bind encoding, and the initialized flag supplies no synchronization.
 
-Payload layout comes from MachOKit. The prebound flag follows MachOKit 0.53.0's interpretation, whose verification against a published dyld implementation remains an upstream follow-up. Parsing this metadata does not establish arm64e.x1 invocation support.
+MachOKit supplies the payload layout. Its interpretation of the prebound flag in version 0.53.0 remains unverified against a published dyld implementation. Parsing this metadata does not establish arm64e.x1 invocation support.

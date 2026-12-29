@@ -46,7 +46,11 @@ typedef struct {
 /// Names borrowed from the owning list. Both are null for an unreadable string. A decoded name is not a resolved symbol or callable-signature guarantee.
 typedef struct { const char *name; const char *rawName; } ABILazySymbolInfo;
 
-/// Copies diagnostics for one live generation, retaining its image while reading. The result does not retain the image. No library is loaded and no mutable binding chain is walked. Malformed payloads remain represented with unknown fields. Returns null and an owned failure when the source cannot be inspected; success clears *error. Existing *error is overwritten, not released.
+/// Copies lazy library metadata for one loaded image generation.
+///
+/// The call retains the image while reading it. The result owns the copied data and can outlive the image. No library is loaded. Unreadable fields stay unknown and the reader skips mutable binding chains.
+///
+/// On failure, returns null and supplies an owned failure. Success clears `*error`. Release any previous error before reusing the output.
 ABILazyLibraryList *ABICopyLazyLibrariesForImage(uint64_t generation, ABIResolutionFailure **error);
 /// Copies metadata from a thin Mach-O file; fat files are not accepted. Path is non-null, null-terminated UTF-8. File state never establishes live initialization. Error ownership follows ABICopyLazyLibrariesForImage.
 ABILazyLibraryList *ABICopyLazyLibrariesInFile(const char *path, ABIResolutionFailure **error);
@@ -120,7 +124,9 @@ typedef struct {
     ABIImageScope scope;
     const char *selector;
 } ABIImageSelector;
-/// A requirement with aliases, lazy fallbacks, and ordered scopes. Empty scopes match no images. Initialize every field or zero-initialize. Arrays and their strings remain borrowed throughout ABIResolveSymbol or ABIResolveSymbols. Null array pointers are accepted only when the corresponding count is zero.
+/// A symbol request with alternative names, ordered fallback declarations, and image scopes.
+///
+/// Initialize all fields or zero-initialize the request. An empty scope list matches nothing. Keep the arrays and strings alive until `ABIResolveSymbol` or `ABIResolveSymbols` returns. Each array pointer may be null only when its count is zero.
 typedef struct {
     ABIDeclaration declaration;
     const ABIDeclaration *alternatives;
@@ -138,9 +144,13 @@ typedef struct {
     ABIResolutionFailure *failure;
 } ABISymbolResult;
 
-/// Resolves every request independently, preserving input order and partial success. The live runtime and count-element input/output arrays must remain valid throughout the call. At count zero, both array pointers may be null. Output fields are overwritten without releasing their previous references.
+/// Resolves requests independently and writes the results in input order.
 ///
-/// Scopes are tried in order only when an image or declaration is absent. Found aliases must agree on address and image generation; ambiguity and invalid storage stop fallback. Missing aliases are ignored. After the primary and aliases are absent in every scope, fallback declarations are tried in order across the same scopes. The first success skips later declarations. Invalid fields fail only their request. Image-scope results are reused within the batch, without claiming an atomic loader snapshot.
+/// Keep the runtime and both arrays alive throughout the call. Both arrays must have `count` elements and may be null when `count` is zero. Release old output references before reusing the array.
+///
+/// The resolver tries the primary declaration and aliases in each scope. Missing aliases are allowed. All matches in a scope must agree on the address and image generation. If no scope matches, each fallback searches the same scopes in order until one succeeds.
+///
+/// Only a missing image or declaration advances the search. Invalid fields, ambiguity, and storage mismatches fail that request alone. Requests can share image lookups, but the loader can change during the batch.
 void ABIResolveSymbols(
     ABISymbolRuntime *runtime, const ABISymbolRequest *requests, size_t count,
     ABISymbolResult *results);
@@ -156,7 +166,9 @@ ABIImageInfo ABIImageListGetImage(const ABIImageList *list, size_t index);
 /// Releases a snapshot and its path strings. Null is accepted.
 void ABIReleaseImageList(ABIImageList *list);
 
-/// Acquires an independent lifetime lease for the given generation without loading a missing image. Executables and dyld shared-cache images already have process lifetime; other images acquire a loader reference. Returns null if the generation disappeared or its required loader reference could not be acquired, including while another thread runs its initializers. Catalog registration alone does not establish availability of a lease. Release success with ABIReleaseImageLease.
+/// Keeps an existing image generation loaded until you call `ABIReleaseImageLease`.
+///
+/// The executable and dyld shared-cache images already live for the life of the process. Other images need a loader reference. This call returns null if the generation disappeared or the reference is unavailable, including while another thread runs initializers. It never loads a missing image.
 ABIImageLease *ABIAcquireImageLease(uint64_t generation);
 /// Releases one lease. Null is accepted. The loader/runtime decides whether the image can physically unload when the last reference is released.
 void ABIReleaseImageLease(ABIImageLease *lease);
@@ -170,13 +182,15 @@ void ABIReleaseSymbolRuntime(ABISymbolRuntime *runtime);
 /// Clears cached results on a live non-null runtime. Existing symbols remain valid. Resolution and cache clearing may be performed concurrently.
 void ABISymbolRuntimeRemoveCachedResults(ABISymbolRuntime *runtime);
 
-/// Resolves one request using the same declaration, alias, fallback, scope and loading rules as ABIResolveSymbols. Empty imageScopes matches no images; use an explicit ABIImageAutomatic selector to search loaded images. Request strings and arrays are borrowed only for the call.
+/// Resolves a single symbol using the search order of `ABIResolveSymbols`.
 ///
-/// Source-form C names omit the Mach-O underscore; C++ and Swift use source-level declarations. ABINameLinker adds one Mach-O underscore and ABINameMachO uses the literal spelling. No representation is guessed from underscore prefixes. Each declaration retains its own language, storage kind and name form.
+/// Keep `runtime`, `request`, and the request's arrays and strings alive during the call. Both input pointers must be non-null. Select `ABIImageAutomatic` to search loaded images. An empty scope list matches nothing.
 ///
-/// Explicit framework/path/install-name scopes may acquire and initialize images with ABIImageLoadIfNeeded. Automatic scope searches only loaded images and ignores its selector. Other scopes require a selector; install names resolve relative to ABIBridge's native loader image. Invalid categories or missing selectors report ABIFailureInvalidRequest. Loading failures preserve the dyld message and stop fallback; loading may have side effects even if lookup fails.
+/// For source names, omit the Mach-O underscore in C and use source declarations in Swift and C++. `ABINameLinker` adds one underscore, even if the name starts with one. `ABINameMachO` uses the literal spelling. Each declaration specifies its own language, storage kind, and name form.
 ///
-/// Success returns one +1 owned symbol and clears error if supplied. Failure returns null and an owned failure if supplied. An existing *error is overwritten without release. The runtime and request must be non-null and live; null error omits failure details. Resolution does not establish a callable signature or pointee lifetime.
+/// Automatic scope ignores its selector. Framework, path, and install-name scopes require one and can load and initialize the image under `ABIImageLoadIfNeeded`. Relative install names resolve from the image containing the native loader call. An invalid category or missing selector reports `ABIFailureInvalidRequest`. A loading failure preserves the dyld message and stops fallback. Initialization can have side effects even if lookup later fails.
+///
+/// Success returns an owned symbol and clears `*error`. Failure returns null and supplies an owned failure. Pass null for `error` to omit failure details. Release any earlier error before reusing the output. The symbol doesn't establish a function signature or the lifetime of a pointee.
 ABIResolvedSymbol *ABIResolveSymbol(
     ABISymbolRuntime *runtime, const ABISymbolRequest *request,
     ABIResolutionFailure **error);
@@ -186,7 +200,9 @@ ABIResolvedSymbol *ABIResolveCXXVTable(
     ABISymbolRuntime *runtime, const char *typeName,
     ABIImageSelector scope, ABIImageLoadingPolicy loading, ABIResolutionFailure **error);
 
-/// Acquires another owned reference to a live non-null symbol. The input reference remains owned by its caller. Release each acquired reference with ABIReleaseResolvedSymbol, even when the returned pointer equals the input. Keep the input reference alive for this call; concurrent retains are allowed.
+/// Returns another owned reference to the same symbol.
+///
+/// Keep the non-null input alive during the call. Concurrent retains are allowed. Call `ABIReleaseResolvedSymbol` once for each owned reference, even if the pointers compare equal.
 ABIResolvedSymbol *ABIRetainResolvedSymbol(ABIResolvedSymbol *symbol);
 /// Releases a non-null owned symbol and its image reference. A copied handle pointer is borrowed, not another owned reference. Do not race final release with operations using the same symbol.
 void ABIReleaseResolvedSymbol(ABIResolvedSymbol *symbol);

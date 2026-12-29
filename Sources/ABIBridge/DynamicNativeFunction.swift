@@ -178,7 +178,7 @@ extension ABIRuntime {
     /// progress. Native invocation is a separate operation.
     ///
     /// - Returns: A reusable function retaining its image and prepared signature.
-    /// - Throws: The same errors as synchronous resolution.
+    /// - Throws: A lookup error, an unsupported layout, or an error preparing the call.
     public func resolve(
         _ request: NativeRequest<DynamicNativeFunctionRequest>,
         in scope: ImageSelector = .automatic,

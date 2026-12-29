@@ -93,13 +93,14 @@ struct SwiftMetadataResponse: BitwiseCopyable, ABIBridgeValue {
 ///
 /// Type lookup requests complete metadata without constructing an instance. Generic arguments are validated by the Swift runtime. Member lookups reuse completed resolutions in the same runtime; active batches also share working symbol indexes. See <doc:SwiftMemberInvocation> for lookup and invocation conventions.
 ///
-/// Protocol-qualified names, such as `Module.Protocol.member()` or a complete `(extension in Module):Module.Protocol.member() -> ...` declaration, bind Self to this concrete type for methods, accessors, subscripts, static members, and initializers. A requirement runs through the protocol's dispatch thunk or the witness of this type's conformance, never an extension member. genericArguments supplies only the type parameters introduced by the member.
+/// Protocol-qualified names, such as `Module.Protocol.member()` or a complete `(extension in Module):Module.Protocol.member() -> ...` declaration, bind Self to this concrete type for methods, accessors, subscripts, static members, and initializers. A requirement runs through the protocol's dispatch thunk or the witness of this type's conformance, never an extension member. `genericArguments` supplies only the type parameters introduced by the member.
 public final class NativeSwiftType: Sendable, Hashable {
     /// Type handles compare by their concrete Swift metadata identity.
     public static func == (lhs: NativeSwiftType, rhs: NativeSwiftType) -> Bool {
         lhs.metadata == rhs.metadata
     }
 
+    /// Hashes the identity of the concrete Swift type metadata.
     public func hash(into hasher: inout Hasher) {
         hasher.combine(ObjectIdentifier(metadata))
     }
@@ -188,7 +189,7 @@ public final class NativeSwiftType: Sendable, Hashable {
 
     /// Creates an owned enum value synchronously on the caller's thread.
     ///
-    /// This has the same payload and ownership contract as `makeEnumCase(named:payload:valueABIs:)`. It performs or joins required ABI preparation before returning, which can block the caller's thread.
+    /// Supply the case's entire payload as a single value, using a tuple for multiple associated values. The payload must be copyable and remains yours. This call can block during preparation. See ``makeEnumCase(named:payload:valueABIs:)`` for errors and type requirements.
     public func makeEnumCaseAndWait(
         named caseName: String,
         payload: NativeSwiftValue,
@@ -234,7 +235,7 @@ public final class NativeSwiftType: Sendable, Hashable {
 
     /// Creates an owned enum value from its associated values synchronously on the caller's thread.
     ///
-    /// This has the same value and ownership contract as `makeEnumCase(named:associatedValues:_:valueABIs:)`. It performs or joins required ABI preparation before returning, which can block the caller's thread.
+    /// Supply each associated value separately in declaration order. The call copies the inputs and can block during preparation. See ``makeEnumCase(named:associatedValues:_:valueABIs:)`` for errors and type requirements.
     public func makeEnumCaseAndWait<First, each Rest>(
         named caseName: String,
         associatedValues first: First,
@@ -1006,8 +1007,7 @@ public final class NativeSwiftType: Sendable, Hashable {
         }
     }
 
-    /// Resolves an instance member: a method, or a property's or subscript's
-    /// getter or setter.
+    /// Resolves an instance method or a property or subscript accessor.
     ///
     /// Search and preparation run synchronously on the caller's thread.
     ///
@@ -1072,8 +1072,7 @@ public final class NativeSwiftType: Sendable, Hashable {
     ///
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable method with an explicit receiver.
-    /// - Throws: The same lookup, representation, and preparation errors as
-    ///   synchronous resolution.
+    /// - Throws: An error if lookup fails, the representation is unsupported, or the call can't be prepared.
     public func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftInstanceMemberRequest<Signature>>
     ) async throws -> NativeSwiftMethod<Signature> {
@@ -1139,8 +1138,7 @@ public final class NativeSwiftType: Sendable, Hashable {
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable function retaining this type and the member's
     ///   implementation images.
-    /// - Throws: The same lookup, representation, and preparation errors as
-    ///   synchronous resolution.
+    /// - Throws: An error if lookup fails, the representation is unsupported, or the call can't be prepared.
     public func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftTypeMemberRequest<Signature>>
     ) async throws -> NativeSwiftFunction<Signature> {

@@ -124,9 +124,9 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         return result
     }
 
-    /// Requires that `replacement`'s declaration receives the calls of this
-    /// function's declaration: its call plan, and a metatype as `self` only
-    /// where this declaration's callers pass one, as its plan says.
+    /// Checks whether the replacement can use the original call plan.
+    ///
+    /// The replacement may ignore a metatype passed as `self`, but it cannot require one if the original caller doesn't supply it.
     func requireReplacement<ReplacementSignature>(
         _ replacement: NativeSwiftFunction<ReplacementSignature>
     ) throws {
@@ -144,13 +144,9 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         try call.requireReplacement(replacement.call, declaration: replacement.declaration)
     }
 
-    /// The lookup type and its virtual-table entry of this class member,
-    /// which virtual hooks and replacements change, as for an instance
-    /// member: the entry whose code lookup selected, or else the entry that
-    /// the declaration's method descriptors name.
+    /// Finds the class or witness table slot used for virtual hooks and replacements.
     ///
-    /// Class members and protocol static/initializer requirements receive
-    /// a metatype as `self`, as the prepared call plan establishes.
+    /// Class members and protocol type requirements receive a metatype as `self`. When the selected code doesn't identify a unique slot, the declaration's descriptors can identify it.
     func virtualDispatch() throws -> SwiftVirtualDispatch {
         guard let type = typeOwner,
             (type.metadata is AnyClass || entry.record?.context == .protocolRequirement),
@@ -185,6 +181,9 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         )
     }
 
+    /// Calls the native function with its `@Sendable` signature.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -201,7 +200,9 @@ public struct NativeSwiftFunction<Signature>: Sendable {
     // decomposes Signature into a parameter pack. Transparent entry thunks keep
     // that requirement out of the implementation frame, including in Debug builds.
 
-    /// Awaits the native implementation on the original task and resumes on the caller's executor. The signature and caller must satisfy the native ABI, ownership, and isolation contracts. Native failures use NativeSwiftError; bridge failures retain their original types.
+    /// Awaits the native function on the calling task and resumes on the caller's executor.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native failures in ``NativeSwiftError`` and propagates conversion errors unchanged.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -210,6 +211,9 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         try unsafe await invokeAsync(repeat each values)
     }
 
+    /// Awaits the native function on the caller's task.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -227,6 +231,9 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         try unsafe await invokeAsync(repeat each values)
     }
 
+    /// Awaits the native function using its `@concurrent` convention.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -251,7 +258,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         )
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
+    /// Passes the function's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -266,7 +273,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         )
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
+    /// Passes the function's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -282,6 +289,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         )
     }
 
+    /// Passes the function's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func unsafeInvoke<
@@ -296,6 +304,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
+    /// Passes the function's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func unsafeInvoke<
@@ -313,6 +322,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` function's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func unsafeInvoke<
@@ -330,6 +340,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` function's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func unsafeInvoke<
@@ -494,8 +505,7 @@ extension ABIRuntime {
     ///   - loading: Whether an explicit image may be acquired and initialized.
     /// - Returns: A reusable handle retaining its image and prepared Swift
     ///   ABI.
-    /// - Throws: The same resolution, representation, and preparation errors
-    ///   as synchronous resolution.
+    /// - Throws: An error if lookup fails, the representation is unsupported, or the call can't be prepared.
     public func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftFunctionRequest<Signature>>,
         in scope: ImageSelector = .automatic,

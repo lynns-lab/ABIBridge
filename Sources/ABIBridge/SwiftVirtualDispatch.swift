@@ -5,7 +5,7 @@ import ABIBridgeRuntime
 /// A physical slot and the owner of its storage. Declaration identity comes
 /// from descriptors or original file fixups, never a currently installed hook.
 /// Witness layouts and authentication follow Swift ABI Metadata.h/MetadataValues.h
-/// and runtime Metadata.cpp::initProtocolWitness, checked by the compiler probe.
+/// and the runtime's `Metadata.cpp::initProtocolWitness`.
 struct SwiftVirtualDispatch: Sendable {
     let address: UInt
     let authentication: NativePointerAuthentication

@@ -34,8 +34,7 @@ extension NativeSwiftType {
 
     /// Resolves a writable key path synchronously on the caller's thread.
     ///
-    /// This has the same property, type, and ownership contract as
-    /// the asynchronous key path request resolution. Lookup and preparation can block.
+    /// The result retains the root type, value type, and accessor code. Lookup and preparation can block. Apply the key path on the thread or actor the property requires. See <doc:SwiftMemberInvocation>.
     public func resolveAndWait(
         _ request: NativeRequest<NativeSwiftWritableKeyPathRequest>
     ) throws -> NativeSwiftValue {

@@ -127,7 +127,7 @@ extension ABIRuntime {
     ///     instances.
     ///   - owner: An optional lifetime owner for generated classes or code.
     /// - Returns: A reusable message that takes its receiver at each call.
-    /// - Throws: The same errors as synchronous resolution.
+    /// - Throws: A lookup, signature, or image error.
     public nonisolated(nonsending) func resolve<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on type: AnyClass,

@@ -1,6 +1,8 @@
 # Calling native Swift async implementations
 
-Resolve an async function with its native function metatype, then await ``NativeSwiftFunction``:
+Match the native function's isolation convention and await its result.
+
+For an `@concurrent` function, include the attribute in the requested signature. Await the resulting ``NativeSwiftFunction`` when you call it.
 
 ```swift
 let load = try await ABIRuntime.shared.resolve(.swift(.function(
@@ -50,6 +52,6 @@ The rules are grounded in Swift's [async call lowering](https://github.com/swift
 
 A `nonisolated(nonsending)` declaration accepts a hidden caller-isolation payload. In the verified Swift 6.3 lowering, this expands into two pointer-sized integer words before the explicit arguments. The payload contains an actor reference and witness/flag information; it is distinct from a SerialExecutorRef, and the compiler converts it to an executor when needed. An `@concurrent` declaration has no such prefix. Actor-isolated declarations have their own executor requirements.
 
-Enabling NonisolatedNonsendingByDefault changes a default nonisolated async declaration to caller-isolated behavior without changing its source symbol name. Therefore, symbol lookup alone cannot identify the complete ABI. Explicit `@concurrent` and `nonisolated(nonsending)` annotations keep the fixtures' contracts independent of the package's feature flags. See [SE-0461](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0461-async-function-isolation.md).
+Enabling `NonisolatedNonsendingByDefault` changes the isolation of a nonisolated async declaration without changing its symbol name. Check the provider's build settings or look for an explicit `@concurrent` or `nonisolated(nonsending)` annotation to determine the calling convention. See [SE-0461](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0461-async-function-isolation.md).
 
 The caller must satisfy any actor requirement left to it by the declaration. Selecting the physical convention does not establish that requirement.

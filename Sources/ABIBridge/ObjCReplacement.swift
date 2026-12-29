@@ -46,15 +46,17 @@ public struct NativeObjCMethodInvocation<Result, each Argument>: CustomStringCon
     fileprivate let frame: ObjCReplacementFrame
     fileprivate let callSignature: ObjCMethodSignature<Result, repeat each Argument>
 
-    /// The registration class and selector in Objective-C method notation, such as `-[Renderer render:]`. It describes the requested scope, not an inherited or already interposed implementation. This value outlives the callback.
+    /// The registered class and selector, such as `-[Renderer render:]`.
+    ///
+    /// This identifies the requested method even when the implementation was inherited or replaced. It remains available after the callback returns.
     public let declaration: NativeDeclaration
 
-    /// The Swift function type supplied at registration, excluding the receiver and other hidden arguments. It is not an inferred native signature.
+    /// The function type supplied at registration, excluding any hidden arguments.
     public var signature: ((repeat each Argument) -> Result).Type {
         ((repeat each Argument) -> Result).self
     }
 
-    /// Cached declaration and supplied signature, without reading native state or formatting argument objects. Available after callback expiry too.
+    /// The registered declaration and signature, available even after the callback returns.
     public let description: String
 
     /// The live instance or class object receiving this call.

@@ -18,11 +18,13 @@ extension RuntimeEnumMetadata {
 }
 
 extension NativeSwiftValue {
-    /// Copies an independently owned copy of the named enum case's entire payload.
+    /// Returns an owned copy of the named enum case's payload.
     ///
-    /// Returns nil when this value inhabits another case or the named case has no payload. Multiple associated values use their native tuple payload; a single tuple associated value has that same tuple representation. Case names must be unique in the runtime field metadata. The enum and its payload must be Copyable, and the returned payload must be Escapable. The original value is neither modified nor consumed.
+    /// Use a case name that uniquely identifies a case in the runtime metadata. Both the enum and payload must be `Copyable`, and the payload must be `Escapable`. Copying leaves the original value unchanged.
     ///
-    /// Required closure ABI preparation runs away from the caller's executor and joins shared preparation already in progress. Copying and binding captured contexts run on the caller's executor. Function values in the payload are adapted to the convention used by owned runtime values. Supply `valueABIs` for closed nominal types in their parameters or results whose ABI cannot be inferred from runtime metadata.
+    /// A worker prepares any closure signatures in the payload. The caller's executor copies the payload and binds captured contexts. Supply `valueABIs` for concrete parameter or result types whose ABI the runtime can't infer.
+    ///
+    /// - Returns: The payload, or `nil` if another case is active or this case has no payload. Multiple associated values have the same tuple representation as a single tuple payload.
     public nonisolated(nonsending) func copyEnumPayload(
         forCase caseName: String,
         valueABIs: [NativeSwiftType: NativeType] = [:]
@@ -42,7 +44,7 @@ extension NativeSwiftValue {
 
     /// Copies an independently owned enum payload synchronously on the caller's thread.
     ///
-    /// This has the same payload and ownership contract as `copyEnumPayload(forCase:valueABIs:)`. It performs or joins required ABI preparation before returning, which can block the caller's thread.
+    /// Returns `nil` if another case is active or this case has no payload. The original value stays intact. If preparation would block your actor, use ``copyEnumPayload(forCase:valueABIs:)`` instead.
     public func copyEnumPayloadAndWait(
         forCase caseName: String,
         valueABIs: [NativeSwiftType: NativeType] = [:]

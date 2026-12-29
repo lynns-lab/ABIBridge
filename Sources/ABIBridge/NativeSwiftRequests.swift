@@ -1,10 +1,6 @@
-/// A native declaration and the language used to resolve it.
+/// A typed description of a native declaration to look up later.
 ///
-/// Language factories wrap typed declarations without performing lookup or
-/// preparing a call. Save a request for later resolution, or
-/// pass it directly to `resolve` or `resolveAndWait`. Scope and loading options
-/// belong to resolution, and each returned handle retains its existing
-/// result and ownership contract.
+/// Pass the request to `resolve` or `resolveAndWait`. Creating a request doesn't load an image or prepare a call, so you can reuse it with different image scopes.
 public struct NativeRequest<Declaration> {
     let declaration: Declaration
 }

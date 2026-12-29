@@ -1,20 +1,20 @@
 import ABIBridge
 import SwiftUI
 
-/// A SwiftUI view that retains a native opaque result and its implementation images.
+/// A SwiftUI wrapper for a native view whose concrete type can remain private.
 ///
-/// Resolve a nongeneric factory returning `some View` as `NativeSwiftValue`, then pass its result to the initializer. The provider's module and concrete type need not be importable. The factory call must satisfy its native ABI, argument lifetime, and isolation requirements. See <doc:DisplayingNativeViews> for an example.
+/// Resolve a factory returning `some View` with `NativeSwiftValue` as the result type. Pass the result to ``init(_:)`` on `MainActor`. See <doc:DisplayingNativeViews> for an example.
 ///
-/// Construction and body evaluation run on MainActor. This value is not Sendable because hidden views may retain thread- or actor-bound state.
+/// The view's body runs on `MainActor`. The view isn't `Sendable` because its hidden state may belong to a specific thread or actor.
 ///
-/// Copies share ownership. Keep the view or its host alive while native view code, witnesses, or destruction can run.
+/// Copies share the native value and keep its implementation images loaded. Keep the view or its host alive while the view is in use.
 public nonisolated struct NativeSwiftView: View {
     private let storage: Storage
 
     /// Creates an owned, type-erased view from an opaque native result.
     ///
-    /// - Parameter value: A live result whose underlying type conforms to View.
-    /// - Throws: `ABIInvocationError.incompatibleValue` if the result is not a View,
+    /// - Parameter value: A live, copyable result whose concrete type conforms to `View`.
+    /// - Throws: `ABIInvocationError.incompatibleValue` if the result doesn't conform to `View`,
     ///   or `NativeSwiftValueError` if the value cannot be copied or accessed.
     @MainActor public init(_ value: NativeSwiftValue) throws {
         let content = try value.withCopy { payload in
@@ -27,7 +27,7 @@ public nonisolated struct NativeSwiftView: View {
         storage = Storage(owner: value, content: content)
     }
 
-    /// The native view, erased through its compiler-provided View conformance.
+    /// The type-erased content of the native view.
     @MainActor public var body: some View { storage.content! }
 
     private final class Storage {

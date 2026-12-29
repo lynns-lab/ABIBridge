@@ -106,20 +106,24 @@ public struct NativeSwiftMethod<Signature>: Sendable {
 
     /// Calls the prepared instance member with an explicit receiver.
     ///
-    /// Typed receivers transfer an independent copy to consuming members. NativeSwiftValue accesses its owned storage directly: mutating members update that value and consuming members leave its handle consumed. NativeSwiftBorrowedValue permits mutation when supplied by a native inout callback; other borrows are read-only. Borrowed storage cannot be consumed. The lookup's ownership options must match the actual native declaration.
+    /// Match the receiver convention to the method declaration. For a typed Swift receiver, a consuming method takes an independent copy. Use the `inout` overload to write mutations back to a typed value.
+    ///
+    /// A ``NativeSwiftValue`` supplies its own storage. A mutating method updates that storage and a consuming method leaves the handle empty. A ``NativeSwiftBorrowedValue`` allows mutation only for a native `inout` callback argument. You can't consume a borrow.
     ///
     /// - Parameters:
     ///   - receiver: An instance or adapter matching the declaring native type.
     ///   - values: Explicit method arguments.
     /// - Returns: The converted result.
-    /// - Throws: A NativeSwiftError or a receiver conversion/invocation error. Use the inout
-    ///   overload for a mutating typed value; owned runtime values update in place.
+    /// - Throws: ``NativeSwiftError`` for a native failure, or an error converting the receiver or invoking the method.
     @unsafe public func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument
     ) throws -> Result where Signature == (repeat each Argument) throws(Failure) -> Result {
         try unsafe invoke(on: receiver, repeat each values)
     }
 
+    /// Calls the captured method on the supplied receiver.
+    ///
+    /// Use the `inout` overload to write changes back to a Swift value. A ``NativeSwiftValue`` supplies its own storage.
     @unsafe public func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument
     ) throws -> Result where Signature == @Sendable (repeat each Argument) throws(Failure) -> Result {
@@ -140,6 +144,9 @@ public struct NativeSwiftMethod<Signature>: Sendable {
         try unsafe invoke(on: &receiver, repeat each values)
     }
 
+    /// Calls the method and writes changes back to `receiver` even if the method throws.
+    ///
+    /// If both operations fail, ``NativeSwiftWritebackError`` preserves both errors.
     @unsafe public func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument
     ) throws -> Result where Signature == @Sendable (repeat each Argument) throws(Failure) -> Result {
@@ -217,6 +224,9 @@ public struct NativeBoundSwiftMethod<Signature> {
         try unsafe method.unsafeInvoke(on: binding.receiver!, repeat each values)
     }
 
+    /// Calls the captured method on its retained object.
+    ///
+    /// Call it on the executor required by the original method.
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(_ values: repeat each Argument) throws -> Result where Signature == @Sendable (repeat each Argument) throws(Failure) -> Result {
         try unsafe method.unsafeInvoke(on: binding.receiver!, repeat each values)
     }
@@ -237,6 +247,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeAsync(on: receiver, repeat each values)
     }
 
+    /// Awaits the captured method on the supplied receiver.
+    ///
+    /// Use the `inout` overload to write changes back to a Swift value. A ``NativeSwiftValue`` supplies its own storage.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument
@@ -254,6 +267,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeAsync(on: &receiver, repeat each values)
     }
 
+    /// Awaits the method and writes changes back to `receiver` even if the method throws.
+    ///
+    /// If both operations fail, ``NativeSwiftWritebackError`` preserves both errors.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument
@@ -271,6 +287,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeAsync(on: receiver, repeat each values)
     }
 
+    /// Awaits the captured method on the supplied receiver.
+    ///
+    /// Use the `inout` overload to write changes back to a Swift value. A ``NativeSwiftValue`` supplies its own storage.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument
@@ -288,6 +307,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeAsync(on: &receiver, repeat each values)
     }
 
+    /// Awaits the method and writes changes back to `receiver` even if the method throws.
+    ///
+    /// If both operations fail, ``NativeSwiftWritebackError`` preserves both errors.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument
@@ -335,6 +357,9 @@ extension NativeBoundSwiftMethod {
         try unsafe await invokeAsync(repeat each values)
     }
 
+    /// Awaits the captured method on its retained object.
+    ///
+    /// Call it on the executor required by the original method.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -350,6 +375,9 @@ extension NativeBoundSwiftMethod {
         try unsafe await invokeAsync(repeat each values)
     }
 
+    /// Awaits the captured method on its retained object.
+    ///
+    /// Call it on the executor required by the original method.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -414,6 +442,7 @@ extension NativeSwiftMethod {
 
 extension NativeSwiftMethod {
 
+    /// Passes the method's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -422,6 +451,7 @@ extension NativeSwiftMethod {
     }
 
 
+    /// Passes the method's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -430,6 +460,7 @@ extension NativeSwiftMethod {
     }
 
 
+    /// Passes the method's result to `body` before writing changes back to `receiver`.
     @unsafe public func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -438,6 +469,7 @@ extension NativeSwiftMethod {
     }
 
 
+    /// Passes the method's result to `body` before writing changes back to `receiver`.
     @unsafe public func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
@@ -485,6 +517,7 @@ extension NativeSwiftMethod {
 
     }
 
+    /// Passes the method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument,
@@ -493,6 +526,7 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument,
@@ -501,6 +535,7 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument,
@@ -509,6 +544,7 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: Receiver, _ values: repeat each Argument,
@@ -517,6 +553,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the method's result to `body` before writing changes back to `receiver`.
+    ///
+    /// The borrow remains valid across suspension until `body` returns or throws.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument,
@@ -525,6 +564,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: &receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the method's result to `body` before writing changes back to `receiver`.
+    ///
+    /// The borrow remains valid across suspension until `body` returns or throws.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument,
@@ -533,6 +575,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: &receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` method's result to `body` before writing changes back to `receiver`.
+    ///
+    /// The borrow remains valid across suspension until `body` returns or throws.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument,
@@ -541,6 +586,9 @@ extension NativeSwiftMethod {
         try unsafe await invokeScopedAsync(on: &receiver, repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` method's result to `body` before writing changes back to `receiver`.
+    ///
+    /// The borrow remains valid across suspension until `body` returns or throws.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Receiver, Output: ~Copyable, Failure: Error, each Argument>(
         on receiver: inout Receiver, _ values: repeat each Argument,
@@ -593,6 +641,7 @@ extension NativeSwiftMethod {
 
 extension NativeBoundSwiftMethod {
 
+    /// Passes the bound method's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument, withResult body: (NativeSwiftBorrowedValue) throws -> Output
     ) throws -> Output where Signature == (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue {
@@ -600,12 +649,14 @@ extension NativeBoundSwiftMethod {
     }
 
 
+    /// Passes the bound method's result to `body` for the duration of the call.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument, withResult body: (NativeSwiftBorrowedValue) throws -> Output
     ) throws -> Output where Signature == @Sendable (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue {
         try unsafe method.unsafeInvoke(on: binding.receiver!, repeat each values, withResult: body)
     }
 
+    /// Passes the bound method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument, withResult body: (NativeSwiftBorrowedValue) async throws -> Output
@@ -613,6 +664,7 @@ extension NativeBoundSwiftMethod {
         try unsafe await invokeScopedAsync(repeat each values, withResult: body)
     }
 
+    /// Passes the bound method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument, withResult body: (NativeSwiftBorrowedValue) async throws -> Output
@@ -620,6 +672,7 @@ extension NativeBoundSwiftMethod {
         try unsafe await invokeScopedAsync(repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` bound method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument, withResult body: (NativeSwiftBorrowedValue) async throws -> Output
@@ -627,6 +680,7 @@ extension NativeBoundSwiftMethod {
         try unsafe await invokeScopedAsync(repeat each values, withResult: body)
     }
 
+    /// Passes the `@concurrent` bound method's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument, withResult body: (NativeSwiftBorrowedValue) async throws -> Output

@@ -115,7 +115,9 @@ extension NativeVTable {
         )
     }
 
-    /// Selects a bounded slot using a target-specific native adapter's schema. The caller establishes the absolute-table format and actual authentication identity. This does not inspect the current target or infer a signature.
+    /// Selects a slot by index using the authentication schema supplied by the native adapter.
+    ///
+    /// Verify the table layout and authentication identity before calling the entry. Selection doesn't inspect the current target or infer its signature.
     @unsafe public func entry(
         at index: Int,
         authentication: NativePointerAuthentication

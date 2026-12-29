@@ -103,7 +103,9 @@ public struct NativeSwiftHookInstallationError: Error {
     public let underlyingError: any Error
     /// Index into the registration's slots where publication failed.
     public let failedIndex: Int
-    /// Already invalidated. Its observations preserve partial writes and rollback failures; use recoverFailedInstallation() to retry owned recovery.
+    /// The registration invalidated by the failed installation.
+    ///
+    /// Inspect its slots for partial writes and rollback errors. Use `recoverFailedInstallation()` to retry cleanup.
     public let registration: NativeSwiftImportedFunctionHook
 }
 

@@ -291,7 +291,9 @@ private:
     std::shared_ptr<ABILazyLibraryList> handle_;
 };
 
-/// Synchronous access to the same backend as Swift's ABIRuntime. Copies share a cache; default construction creates an independent cache. Calls and cache clearing are thread-safe while handles stay alive. Moving leaves an empty handle; do not resolve or clear through that moved-from value.
+/// A synchronous symbol resolver with its own cache by default.
+///
+/// Copies share the cache. You can resolve symbols and clear the cache concurrently while the handle is live. Moving leaves an empty handle that can't perform either operation.
 class runtime final {
 public:
     runtime() : handle_(ABICreateSymbolRuntime(), ABIReleaseSymbolRuntime) {}
@@ -301,7 +303,9 @@ public:
     /// Borrows this resolver's C reference; keep the runtime alive during use.
     ABISymbolRuntime *native_handle() const noexcept { return handle_.get(); }
 
-    /// Resolves a declaration or throws an owned resolution_error. The returned symbol is independent of this runtime and keeps its image loaded. Names/selectors use UTF-8 without embedded NULs. Embedded NULs report ABIFailureInvalidRequest instead of resolving a truncated C string.
+    /// Returns a symbol that keeps its image loaded independently of this runtime.
+    ///
+    /// Supply UTF-8 names and selectors without embedded NULs. Lookup throws `resolution_error` on failure, with `ABIFailureInvalidRequest` for an embedded NUL.
     resolved_symbol resolve(const declaration& query, const image_selector& scope = {},
                             image_loading loading = image_loading::if_needed) const {
         if (query.name.find('\0') != std::string::npos || scope.value_.find('\0') != std::string::npos) {

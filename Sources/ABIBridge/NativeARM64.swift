@@ -67,6 +67,7 @@ public enum NativeARM64Instruction: Sendable, Equatable {
 
 /// A statically calculated reference, not evidence that its target is mapped or live.
 public struct NativeARM64Reference: Sendable, Equatable {
+    /// How the instruction uses its target address.
     public enum Kind: Sendable, Equatable {
         /// ADR or ADD forms an address.
         case address
@@ -79,11 +80,13 @@ public struct NativeARM64Reference: Sendable, Equatable {
     public let instructionAddress: UInt64
     /// The calculated 64-bit target; no pointer authentication is performed.
     public let targetAddress: UInt64
+    /// The operation that produced this reference.
     public let kind: Kind
 }
 
 /// Reference evidence and the bounded memory read from which it was obtained.
 public struct NativeARM64ReferenceResult: Sendable {
+    /// The references found in complete instructions, in address order.
     public let references: [NativeARM64Reference]
     /// Preserves partial reads and their original Mach error.
     public let memory: NativeMemoryReadResult
@@ -93,6 +96,7 @@ public struct NativeARM64ReferenceResult: Sendable {
 
 /// The supplied region does not start on an ARM64 instruction boundary.
 public enum NativeARM64ReferenceError: Error, Sendable, Equatable {
+    /// The region starts at the given address, which isn't a multiple of four.
     case unalignedAddress(UInt)
 }
 

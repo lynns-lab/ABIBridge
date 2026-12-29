@@ -46,10 +46,14 @@ public struct NativePointerSearchOptions: Sendable {
     public var normalization: NativePointerNormalization
     /// Exhaustive scan or first observed match.
     public var policy: NativePointerSearchPolicy
-    /// Revalidated hint, scoped by the caller to the region lifetime, layout, and target identity. Invalid or off-grid hints are ignored.
+    /// A previously matched byte offset to check first.
+    ///
+    /// Reuse it only for the same region, layout, and target. The search ignores offsets outside the region or between eligible slots.
     public var hintOffset: Int?
 
-    /// Defaults to aligned pointer-sized slots, a vptr at zero, and an exhaustive search with automatic normalization. No vtable header length is inferred.
+    /// Creates options for searching a region for matching pointers.
+    ///
+    /// By default the search examines every aligned pointer-sized slot, reads each vptr at offset zero, and normalizes pointers automatically. Supply the address point yourself. The search doesn't infer the vtable header size.
     public init(
         firstOffset: Int = 0, stride: Int = MemoryLayout<UInt>.size,
         alignment: Int = MemoryLayout<UInt>.alignment, vptrOffset: Int = 0,

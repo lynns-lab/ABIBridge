@@ -3,7 +3,9 @@ import ABIBridgeCore
 import ABIBridgeCore.Backend
 import Foundation
 
-/// One image's asynchronous import-hook outcome. Identity and path do not retain the image; successful or partially published hooks retain their own leases.
+/// The result of applying an import hook to one load of an image.
+///
+/// The identity and path don't keep the image loaded. A hook that installed any entries retains its own image references.
 public struct NativeImportedImageUpdate: Sendable {
     /// The outcome when this update was produced.
     public enum State: Sendable {
@@ -50,7 +52,9 @@ public struct NativeImportedImageUpdate: Sendable {
     }
 }
 
-/// Owns asynchronous registration on current and subsequently loaded images. Drop the last owner or call `invalidate()` to stop applying its callback. Each acquirable selected load is attempted once; per-image failures remain observable. Images still initializing are acquired asynchronously when ready.
+/// A monitor that applies a callback to matching images as they load.
+///
+/// The monitor tries each matching load once, including images already loaded. It waits for initialization when necessary. Inspect ``images`` for individual failures. Call ``invalidate()`` or release the last reference to stop monitoring.
 public final class NativeImportedFunctionMonitor: @unchecked Sendable {
     let handle: OpaquePointer
     let declaration: NativeDeclaration
@@ -58,7 +62,9 @@ public final class NativeImportedFunctionMonitor: @unchecked Sendable {
         self.handle = handle; self.declaration = declaration
     }
 
-    /// Copies the latest observed selected-image outcomes. Active monitors prune removed generations; invalidated monitors keep their final snapshot. Short-lived images can disappear before observation, so this is not an exhaustive event history.
+    /// The latest result for each image the monitor still tracks.
+    ///
+    /// An active monitor removes unloaded images. An invalidated monitor keeps its final snapshot. An image can unload before the monitor observes it.
     public var images: [NativeImportedImageUpdate] {
         let snapshot = ABIImportedHookMonitorCopyImages(handle)!
         defer { ABIReleaseImportedImageList(snapshot) }
@@ -70,7 +76,9 @@ public final class NativeImportedFunctionMonitor: @unchecked Sendable {
         }
     }
 
-    /// Stops observation and disables new callback entry without waiting for in-flight calls or loader work. An already preparing installation may finish with an inert pass-through entry before cleanup completes. Published image/code leases retain their process-lifetime contract.
+    /// Stops monitoring and prevents new calls from entering the callback.
+    ///
+    /// This method returns without waiting for active calls or pending loads. An installation already in progress may leave a pass-through entry. Published code and its images remain loaded for the life of the process.
     public func invalidate() { ABIInvalidateImportedHookMonitor(handle) }
     deinit { ABIReleaseImportedHookMonitor(handle) }
 }

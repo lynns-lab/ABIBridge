@@ -39,6 +39,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Intercepts calls to this method through the selected imports.
+    ///
+    /// The callback runs on the calling thread. Use `proceed` before the callback returns. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -60,7 +63,7 @@ extension NativeSwiftMethod {
         )
     }
 
-    /// Installs an imported-member callback for a caller-supplied MainActor method contract.
+    /// Intercepts imports of a method whose callers must enter on `MainActor`.
     ///
     /// Background entry reports `wrongThread` and bypasses this callback before argument or receiver decoding. The callback stays synchronous and the failure observer must be thread-safe. Other rules match `hookImportedCalls`.
     @_transparent
@@ -85,6 +88,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Installs a synchronous `MainActor` callback for imports of this method in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -179,7 +185,11 @@ extension NativeSwiftMethod {
 }
 
 extension NativeSwiftMethod {
-    /// Intercepts an asynchronous entry on the incoming Swift task. The callback and `proceed` may suspend; cancellation and task-local values follow that task. Invalidation leaves entered snapshots alive until return. Unrepresentable failures preserve the latest native outcome, or continue with unchanged arguments when no predecessor has completed.
+    /// Intercepts async calls to this method through the selected imports.
+    ///
+    /// The callback and `proceed` share the incoming task's cancellation state and task-local values across suspension. Invalidating the hook lets active calls finish.
+    ///
+    /// If a callback error can't reach the caller through the native signature, the bridge preserves the last completed result or error. If `proceed` hasn't completed, the next implementation receives the original arguments.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -201,6 +211,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Intercepts async calls to this method through the selected imports.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -222,6 +235,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Intercepts `@concurrent` calls to this method through the selected imports.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -243,6 +259,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Intercepts `@concurrent` calls to this method through the selected imports.
+    ///
+    /// The callback and `proceed` run on the incoming task, including across suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func hookImportedCalls<Result, Failure: Error, each Argument>(
@@ -286,6 +305,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this method in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -308,6 +330,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this method in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -330,6 +355,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this `@concurrent` method in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
@@ -352,6 +380,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Installs an async `MainActor` callback for imports of this `@concurrent` method in the selected images.
+    ///
+    /// A background call bypasses the callback and reports `wrongThread` to `onFailure`. The callback resumes on `MainActor` after suspension. See <doc:SwiftMethodHooks>.
     @_transparent
     @unsafe @MainActor
     public func hookMainActorImportedCalls<Result, Failure: Error, each Argument>(
