@@ -187,7 +187,6 @@ package struct SymbolQuery {
     package let filter: CXXSymbolFilter?
     package let swiftModule: SwiftModuleFilter?
     package let candidateScope: SymbolCandidateScope
-    private let prefixes: [[CChar]]
 
     package init(_ declaration: NativeDeclaration) {
         self.init(declaration, module: nil)
@@ -209,7 +208,6 @@ package struct SymbolQuery {
             fingerprint = 0
             filter = nil
             candidateScope = .exact(key)
-            prefixes = []
         } else {
             exactName = nil
             key = DeclarationKey.make(declaration.name, language: declaration.language)
@@ -222,22 +220,19 @@ package struct SymbolQuery {
             } else {
                 candidateScope = .language(declaration.language)
             }
-            prefixes = DeclarationKey.symbolPrefixes(for: declaration.language).map {
-                Array($0.utf8CString)
-            }
         }
     }
 
     package func acceptsCandidate(_ raw: UnsafePointer<CChar>) -> Bool {
-        if let exactName {
-            return exactName.withCString { strcmp(raw, $0) == 0 }
+        switch candidateScope {
+        case .exact:
+            return exactName?.withCString { strcmp(raw, $0) == 0 } ?? false
+        case .swiftModule, .swiftFallback, .language(.swift):
+            return SwiftModuleFilter.accepts(raw, in: swiftModule)
+        case .cxxOwner, .language(.cxx):
+            return CXXSymbolFilter.hasMangledPrefix(raw) && (filter?.matchesOwner(raw) ?? true)
+        default: return false
         }
-        guard
-            prefixes.contains(where: { prefix in
-                prefix.withUnsafeBufferPointer { strncmp(raw, $0.baseAddress!, $0.count - 1) == 0 }
-            })
-        else { return false }
-        return (swiftModule?.matches(raw) ?? true) && (filter?.matchesOwner(raw) ?? true)
     }
 }
 
@@ -282,10 +277,7 @@ package struct SymbolCandidateMatcher {
         // Select its predicate once before traversing the table.
         if swiftModules.count == 1, exactNames.isEmpty, !allCXX, ownerOffsets.isEmpty {
             let module = swiftModules[0]
-            return body { name in
-                guard let mangling = SwiftModuleFilter.mangledBody(of: name) else { return false }
-                return module?.matches(body: mangling) ?? true
-            }
+            return body { SwiftModuleFilter.accepts($0, in: module) }
         }
         return storage.withUnsafeBufferPointer { bytes in
             let strings = bytes.baseAddress!
@@ -305,9 +297,7 @@ package struct SymbolCandidateMatcher {
                     }
                 }
                 guard allCXX || !ownerOffsets.isEmpty || !swiftModules.isEmpty else { return false }
-                if name.pointee == 95,
-                    name[1] == 90 || (name[1] == 95 && name[2] == 90)
-                {
+                if CXXSymbolFilter.hasMangledPrefix(name) {
                     if allCXX { return true }
                     for offset in ownerOffsets {
                         if strstr(name, strings + offset) != nil { return true }
@@ -355,10 +345,18 @@ package struct SwiftModuleFilter {
         return prefix + 2
     }
 
+    fileprivate static func accepts(_ name: UnsafePointer<CChar>, in module: Self?) -> Bool {
+        guard let body = mangledBody(of: name) else { return false }
+        return module?.matches(body: body) ?? true
+    }
+
     // Nil also describes an incomplete trie edge. Standard module and type
     // substitutions have known roots; compressed identifiers stay conservative.
     package static func knownModulePrefix(_ name: UnsafePointer<CChar>) -> Bool? {
-        guard let body = mangledBody(of: name) else { return nil }
+        mangledBody(of: name).flatMap { knownModulePrefix(body: $0) }
+    }
+
+    fileprivate static func knownModulePrefix(body: UnsafePointer<CChar>) -> Bool? {
         guard body.pointee != 0 else { return nil }
         if body.pointee == 83 { return body[1] == 0 ? nil : true }
         return body.pointee == 115 || (body.pointee >= 49 && body.pointee <= 57)
@@ -394,6 +392,10 @@ package struct SwiftModuleFilter {
 package struct CXXSymbolFilter {
     package let fragments: [String]
     private let needles: [[CChar]]
+
+    fileprivate static func hasMangledPrefix(_ name: UnsafePointer<CChar>) -> Bool {
+        name.pointee == 95 && (name[1] == 90 || (name[1] == 95 && name[2] == 90))
+    }
 
     package init(_ declaration: String) {
         var prefix = String(declaration.prefix { $0 != "(" })
@@ -777,6 +779,7 @@ final class SymbolTables {
     private struct SwiftMemberScope: Hashable {
         let symbols: Scope
         let entry: SwiftMemberMatch.Entry
+        let kind: NativeSymbolKind
     }
     private struct SwiftMemberIndex {
         let members: [[UInt8]: [IndexedSymbol]]
@@ -990,13 +993,9 @@ final class SymbolTables {
                 index += 1
                 guard case N_SECT = entry.typeWithoutVisibility else { continue }
                 let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
-                var prefix = name
-                if prefix.pointee == 95 { prefix += 1 }
-                guard prefix.pointee == 36 && (prefix[1] == 115 || prefix[1] == 83) else {
-                    continue
-                }
+                guard let body = SwiftModuleFilter.mangledBody(of: name) else { continue }
                 indexes.append(current)
-                if SwiftModuleFilter.knownModulePrefix(name) == false {
+                if SwiftModuleFilter.knownModulePrefix(body: body) == false {
                     fallbackIndexes.append(current)
                 }
                 let count = strlen(name)
@@ -1093,8 +1092,10 @@ final class SymbolTables {
             offset = end + 1
         }
 
+        var isTerminal: Bool { !terminal.isEmpty }
+
         var symbolOffset: Int? {
-            guard !terminal.isEmpty else { return nil }
+            guard isTerminal else { return nil }
             var start = terminal.lowerBound
             return ExportTrieNodeContent.read(
                 basePointer: bytes.baseAddress!,
@@ -1173,12 +1174,13 @@ final class SymbolTables {
                 let shared = min(name.count, prefix.count)
                 return name.prefix(shared).elementsEqual(prefix.prefix(shared))
             },
-            { name, offset in
+            { name, node in
                 guard name.count >= prefix.count,
                     suffixes.isEmpty
                         || suffixes.contains(where: {
                             name.count >= $0.count && name.suffix($0.count).elementsEqual($0)
                         }),
+                    let offset = node.symbolOffset,
                     let symbol = imageSymbol(
                         name: String(decoding: name, as: UTF8.self),
                         offset: offset
@@ -1190,8 +1192,8 @@ final class SymbolTables {
         return symbols
     }
 
-    /// Calls `visit` with the name and image offset of each symbol this image
-    /// exports, entering a child's subtree only when `enters` accepts the
+    /// Passes the terminal node to `visit` so it can filter names before
+    /// decoding offsets. Enters a child's subtree only when `enters` accepts the
     /// child's name. One buffer holds the name being read and is cut back to
     /// the parent's length before each sibling, as LLVM's `ExportEntry` does,
     /// so the walk copies no name per node. Names are the trie's bytes, since
@@ -1200,7 +1202,7 @@ final class SymbolTables {
     /// https://github.com/llvm/llvm-project/blob/main/llvm/lib/Object/MachOObjectFile.cpp
     private func forEachExport(
         descendingInto enters: (_ name: UnsafeBufferPointer<UInt8>) -> Bool,
-        _ visit: (_ name: UnsafeBufferPointer<UInt8>, _ offset: Int) -> Void
+        _ visit: (_ name: UnsafeBufferPointer<UInt8>, _ node: ExportNode) -> Void
     ) {
         guard let trie = exportTrie else { return }
         struct Edge {
@@ -1223,8 +1225,8 @@ final class SymbolTables {
                 guard withTerminatedName(enters) else { continue }
             }
             guard let node = ExportNode(trie, at: edge.node) else { continue }
-            if let offset = node.symbolOffset {
-                withTerminatedName { visit($0, offset) }
+            if node.isTerminal {
+                withTerminatedName { visit($0, node) }
             }
             for child in node {
                 pending.append(
@@ -1470,8 +1472,9 @@ final class SymbolTables {
                 }
                 return true
             },
-            { name, offset in
+            { name, node in
                 guard accepts(cString(name)),
+                    let offset = node.symbolOffset,
                     let symbol = imageSymbol(
                         name: String(decoding: name, as: UTF8.self),
                         offset: offset
@@ -1569,7 +1572,11 @@ final class SymbolTables {
                     fragments: query.swiftModule.map { [$0.module] } ?? [],
                     swiftFallback: false
                 )
-            let memberScope = SwiftMemberScope(symbols: scope, entry: match.entry)
+            let memberScope = SwiftMemberScope(
+                symbols: scope,
+                entry: match.entry,
+                kind: query.declaration.kind
+            )
             if swiftMembers[memberScope] == nil {
                 var members: [[UInt8]: [IndexedSymbol]] = [:]
                 let symbols = self.symbols(
@@ -1578,7 +1585,10 @@ final class SymbolTables {
                     descriptorKind: match.entry == .propertyDescriptor ? .property : nil
                 )
                 for symbol in symbols {
-                    guard let member = RuntimeSwiftMemberIndex(linkageName: symbol.name),
+                    guard
+                        let section = sections.first(where: { $0.range.contains(symbol.address) }),
+                        section.accepts(memberScope.kind),
+                        let member = RuntimeSwiftMemberIndex(linkageName: symbol.name),
                         member.entry == match.entry
                     else { continue }
                     let keys: [[UInt8]]
@@ -1634,7 +1644,6 @@ final class SymbolTables {
                 let record = record(of: symbol),
                 extensionsOnly == record.context.isExtension,
                 let section = sections.first(where: { $0.range.contains(symbol.address) }),
-                section.accepts(query.declaration.kind),
                 let candidate = candidate(
                     symbol,
                     record: record,

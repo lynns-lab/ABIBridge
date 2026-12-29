@@ -52,6 +52,10 @@ struct SymbolIndexStorageTests {
             #expect(matches("B").map(\.address) == [address + 42])
             #expect(matches("CD").map(\.address) == [address + 43])
             #expect(tables.exportedSymbols(withPrefix: "").map(\.name).sorted() == ["B", "CD"])
+            #expect(
+                tables.exportedSymbols(withPrefix: "C", endingWith: ["D"]).map(\.address)
+                    == [address + 43]
+            )
         }
     }
 
@@ -96,6 +100,8 @@ struct SymbolIndexStorageTests {
         }
         for extensionsOnly in [extensionFirst, !extensionFirst, extensionFirst] {
             if extensionsOnly {
+                let data = NativeDeclaration(name: member.name, language: .swift, kind: .data)
+                #expect(extensionMembers(data).isEmpty)
                 let candidate = try #require(extensionMembers(member).first)
                 #expect(candidate.symbol.image.identity == image.identity)
             } else {
