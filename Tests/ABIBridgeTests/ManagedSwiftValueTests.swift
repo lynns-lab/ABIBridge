@@ -213,18 +213,18 @@ struct ManagedSwiftValueTests {
         let number = try runtime.resolveAndWait(
             .c(.function("ABIResilientRecordNumber", as: ((UnsafeRawPointer) -> Int64).self))
         )
-        let destructor = try runtime.resolveAndWait(
-            .c(.symbol("ABIResilientRecordDestroy"))
+        let destroy = try runtime.resolveAndWait(
+            .c(.function("ABIResilientRecordDestroy", as: ((UnsafeMutableRawPointer) -> Void).self))
         )
-        typealias Destroy = @convention(c) (UnsafeMutableRawPointer) -> Void
-        let destroy = unsafe destructor.withUnsafeAddress { unsafeBitCast($0, to: Destroy.self) }
         let opaque = try NativeType.opaque(named: "ResilientRecord")
         func adopt(_ pointer: UnsafeMutableRawPointer) -> NativeValue {
             unsafe NativeValue(
                 adopting: pointer,
                 as: opaque,
-                retaining: destructor,
-                release: { destroy($0) }
+                retaining: destroy,
+                release: { address in
+                    #expect(throws: Never.self) { try unsafe destroy.unsafeInvoke(address) }
+                }
             )
         }
         let destroyed = UnsafeMutablePointer<Int32>.allocate(capacity: 1)
