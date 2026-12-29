@@ -699,7 +699,7 @@ struct RuntimePreparationTests {
         let missing = NativeDeclaration(name: fixture.namespace + "::missing", language: .cxx)
         do {
             _ = try await runtime.prepare {
-                try $0.resolveAndWait(.cxx(.symbol(missing.name, kind: missing.kind)), in: image)
+                try $0.resolveAndWait(missing, in: image)
             }
             Issue.record("A missing preparation requirement must report its lookup error")
         } catch ABIResolutionError.declarationNotFound(let declaration) {

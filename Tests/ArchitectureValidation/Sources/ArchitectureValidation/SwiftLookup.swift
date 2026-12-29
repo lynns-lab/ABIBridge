@@ -31,9 +31,7 @@ import SwiftReplacementFixtures
     }
     for pass in ["cold", "warm"] {
         try await measure("nominal descriptor \(pass)", repetitions: pass == "warm" ? 100 : 1) {
-            _ = try runtime.resolveAndWait(
-                .swift(.symbol(declaration.name, kind: declaration.kind))
-            )
+            _ = try runtime.resolveAndWait(declaration)
         }
     }
     let base = try await runtime.resolve(.swift(.type(module + ".ReplacementRenderer")))
@@ -81,7 +79,7 @@ import SwiftReplacementFixtures
         let absent = NativeDeclaration(name: module + ".missing() -> ()", language: .swift)
         try await measure("absent module: \(module)") {
             do {
-                _ = try runtime.resolveAndWait(.swift(.symbol(absent.name, kind: absent.kind)))
+                _ = try runtime.resolveAndWait(absent)
                 throw ArchitectureValidationFailure(
                     description: "Absent module unexpectedly resolved"
                 )
@@ -102,7 +100,7 @@ import SwiftReplacementFixtures
         ) {
             do {
                 _ = try runtime.resolveAndWait(
-                    .swift(.symbol(scopedAbsent.name, kind: scopedAbsent.kind)),
+                    scopedAbsent,
                     in: .framework(named: "Foundation"),
                     loading: .loadedOnly
                 )

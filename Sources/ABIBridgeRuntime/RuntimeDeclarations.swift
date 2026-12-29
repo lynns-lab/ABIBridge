@@ -79,6 +79,8 @@ package struct NativeSymbolSpelling: Sendable, Hashable {
 
 /// A name, representation, language, and storage requirement for symbol lookup.
 ///
+/// Pass the same declaration to `ABIRuntime.resolve`, `ABIRuntime.resolveAndWait` or `NativeSymbolRequest` for grouped lookup. A resolved symbol carries the declaration that matched.
+///
 /// Prefer complete source-level declarations for C++ and Swift. Source lookup normalizes punctuation spacing while preserving identifier boundaries. Exact-name initializers bypass that normalization. A name alone does not determine calling convention or ownership. Equality and hashing preserve the name's UTF-8 bytes, even for canonically equivalent Unicode strings.
 public struct NativeDeclaration: Sendable, Hashable {
     /// The name or complete declaration to match.
@@ -101,7 +103,7 @@ public struct NativeDeclaration: Sendable, Hashable {
         language: NativeLanguage,
         kind: NativeSymbolKind = .function
     ) {
-        self.init(name: name, language: language, kind: kind, nameForm: .source)
+        self.init(.symbol(name, kind: kind), language: language)
     }
 
     /// Describes an exact linker spelling without demangling or normalization.
@@ -112,7 +114,7 @@ public struct NativeDeclaration: Sendable, Hashable {
     ///   - language: The declaration's source language, retained as metadata.
     ///   - kind: The required storage kind.
     public init(linkerName: String, language: NativeLanguage, kind: NativeSymbolKind = .function) {
-        self.init(name: linkerName, language: language, kind: kind, nameForm: .linker)
+        self.init(.symbol(linkerName: linkerName, kind: kind), language: language)
     }
 
     /// Describes the literal spelling stored in a Mach-O symbol table.
@@ -123,7 +125,7 @@ public struct NativeDeclaration: Sendable, Hashable {
     ///   - language: The declaration's source language, retained as metadata.
     ///   - kind: The required storage kind.
     public init(machOName: String, language: NativeLanguage, kind: NativeSymbolKind = .function) {
-        self.init(name: machOName, language: language, kind: kind, nameForm: .machO)
+        self.init(.symbol(machOName: machOName, kind: kind), language: language)
     }
 
     package init(
@@ -156,8 +158,59 @@ public struct NativeDeclaration: Sendable, Hashable {
     /// The resolver supplies the descriptive symbol spelling. The resulting address is the vtable symbol, not an inferred address point or first slot.
     /// - Parameter typeName: A qualified C++ type name, such as `Example::Renderer`.
     public init(vtableFor typeName: String) {
-        self.init(name: "vtable for \(typeName)", language: .cxx, kind: .vtable)
+        self = .cxx(.symbol(vtableFor: typeName))
     }
+}
+
+extension NativeDeclaration {
+    /// A symbol spelling and storage requirement before the language is selected.
+    ///
+    /// Combine a spelling with a language, as in `NativeDeclaration.cxx(.symbol("Math::add(int, int)"))`.
+    public struct Symbol: Sendable {
+        fileprivate let name: String
+        fileprivate let kind: NativeSymbolKind
+        fileprivate let form: NativeSymbolNameForm
+
+        /// Describes a source declaration or a C name without the Mach-O underscore.
+        public static func symbol(_ name: String, kind: NativeSymbolKind = .function) -> Self {
+            Self(name: name, kind: kind, form: .source)
+        }
+
+        /// Describes an exact linker name. Lookup adds one Mach-O underscore.
+        public static func symbol(linkerName: String, kind: NativeSymbolKind = .function) -> Self {
+            Self(name: linkerName, kind: kind, form: .linker)
+        }
+
+        /// Describes a literal Mach-O spelling, including any leading underscore.
+        public static func symbol(machOName: String, kind: NativeSymbolKind = .function) -> Self {
+            Self(name: machOName, kind: kind, form: .machO)
+        }
+
+        /// Describes the base of a C++ vtable by its qualified type name.
+        ///
+        /// Use with `NativeDeclaration.cxx`. The address points to the table symbol itself.
+        public static func symbol(vtableFor typeName: String) -> Self {
+            .symbol("vtable for \(typeName)", kind: .vtable)
+        }
+    }
+
+    private init(_ symbol: Symbol, language: NativeLanguage) {
+        self.init(name: symbol.name, language: language, kind: symbol.kind, nameForm: symbol.form)
+    }
+
+    /// Describes a C symbol to inspect without preparing a call.
+    public static func c(_ symbol: Symbol) -> Self { Self(symbol, language: .c) }
+
+    /// Describes a C++ symbol to inspect without preparing a call.
+    public static func cxx(_ symbol: Symbol) -> Self { Self(symbol, language: .cxx) }
+
+    /// Describes a Swift symbol to inspect without preparing a call.
+    public static func swift(_ symbol: Symbol) -> Self { Self(symbol, language: .swift) }
+
+    /// Describes an exact Objective-C linker or Mach-O symbol.
+    ///
+    /// For a source selector, resolve an Objective-C method with `.objc(.method(...))`.
+    public static func objc(_ symbol: Symbol) -> Self { Self(symbol, language: .objc) }
 }
 
 /// Failures encountered while locating images, declarations, or ABI information.

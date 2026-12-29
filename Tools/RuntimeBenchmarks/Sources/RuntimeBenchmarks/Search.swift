@@ -57,7 +57,7 @@ struct SearchBenchmark {
     static func run(in directory: URL) async throws {
         for count in [100, 1000, 10000] {
             let function = "f\(count - 1)"
-            let workloads: [(String, String, NativeRequest<NativeSymbolLookupRequest>, String)] = [
+            let workloads: [(String, String, NativeDeclaration, String)] = [
                 (
                     "C++", "libSymbols", .cxx(.symbol("LookupBench::\(function)()")),
                     "__ZN11LookupBench\(function.utf8.count)\(function)Ev"
@@ -119,7 +119,7 @@ struct SearchBenchmark {
                     }
                     retained.append(seconds(start.duration(to: .now)) * 1e6 / 1000)
                 }
-                let missing: NativeRequest<NativeSymbolLookupRequest>
+                let missing: NativeDeclaration
                 switch language {
                 case "C++": missing = .cxx(.symbol("LookupBench::absent()"))
                 case "C": missing = .c(.symbol("lookup_absent"))

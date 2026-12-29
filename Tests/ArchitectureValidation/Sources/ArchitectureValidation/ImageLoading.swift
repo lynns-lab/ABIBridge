@@ -37,7 +37,7 @@ import Foundation
         try unsafe value.unsafeInvoke() == 42,
         "Framework acquisition runs the constructor before invocation"
     )
-    let pathRequest = NativeRequest.c(.symbol("ABIImageLoadingFixtureValue"))
+    let pathRequest = value.symbol.declaration
     let expectedAddress = unsafe value.symbol.withUnsafeAddress { UInt(bitPattern: $0) }
     _ = try runtime.resolveAndWait(pathRequest, in: .path(binary))
     let pathStart = ContinuousClock.now

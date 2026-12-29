@@ -67,22 +67,18 @@ public final class ABIRuntime: Sendable {
     /// Loaded-image definitions take precedence. Shared-cache local symbols are searched only when no loaded-image definition matches. Multiple distinct definitions at the selected level produce an ambiguity error.
     ///
     /// - Parameters:
-    ///   - request: A language-qualified source-level or exact name and storage requirement.
+    ///   - declaration: The source or exact name, language and required storage kind.
     ///   - selector: The image scope; defaults to all loaded images.
     ///   - loading: Whether an explicit target may be acquired and initialized.
     /// - Returns: A symbol retaining its containing image.
     /// - Throws: ``ABIResolutionError`` for unavailable images, missing or
     ///   ambiguous declarations, unsupported languages, or invalid storage.
     public func resolveAndWait(
-        _ request: NativeRequest<NativeSymbolLookupRequest>,
+        _ declaration: NativeDeclaration,
         in selector: ImageSelector = .automatic,
         loading: ImageLoadingPolicy = .ifNeeded
     ) throws -> ResolvedSymbol {
-        try resolver.runtime.resolve(
-            request.declaration.declaration,
-            in: selector,
-            loading: loading
-        )
+        try resolver.runtime.resolve(declaration, in: selector, loading: loading)
     }
 
     /// Resolves a requirement with aliases and ordered image fallback.
@@ -110,12 +106,12 @@ public final class ABIRuntime: Sendable {
     ///
     /// This has the same resolution and image-retention contract as `resolveAndWait(_:in:loading:)`. Search, image acquisition, and index preparation run independently of the caller's actor.
     public func resolve(
-        _ request: NativeRequest<NativeSymbolLookupRequest>,
+        _ declaration: NativeDeclaration,
         in selector: ImageSelector = .automatic,
         loading: ImageLoadingPolicy = .ifNeeded
     ) async throws -> ResolvedSymbol {
         try await NativePreparation.run {
-            try self.resolveAndWait(request, in: selector, loading: loading)
+            try self.resolveAndWait(declaration, in: selector, loading: loading)
         }
     }
 
