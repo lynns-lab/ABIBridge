@@ -89,7 +89,7 @@ import Foundation
         for pass in ["cold", "warm"] {
             try await measure("\(label) \(pass)", repetitions: pass == "warm" ? 100 : 1) {
                 do {
-                    _ = try runtime.resolveAndWait(NativeSymbolRequest(declaration))
+                    _ = try runtime.resolveAndWait(declaration)
                     throw ArchitectureValidationFailure(
                         description: "The absent fixture unexpectedly resolved"
                     )

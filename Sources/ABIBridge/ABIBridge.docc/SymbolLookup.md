@@ -117,7 +117,7 @@ The asynchronous closure stays on the caller's actor; each `resolve` still perfo
 
 ## Describe the declaration
 
-Use a language-qualified symbol request, such as `.cxx(.symbol("Example::Math::add(int, int)"))`, for a single lookup. ``NativeSymbolLookupRequest`` records its name form and required storage kind; the outer language factory selects its source language:
+Use a ``NativeDeclaration`` for a single lookup or as part of a group. In `.cxx(.symbol("Example::Math::add(int, int)"))`, `.symbol` specifies the name and required storage, and `.cxx` selects the source language.
 
 - C names use their ordinary linker spelling, without Mach-O's leading underscore.
 - C++ names use complete demangled declarations, such as `Example::Math::add(int, int)`.
@@ -133,8 +133,8 @@ Symbol resolution does not reconstruct a function's calling convention. In parti
 Prefer ordinary declaration names. When distinct ABI entry points share a demangled declaration, such as C++ destructor variants, use an explicit linker or Mach-O spelling:
 
 ```swift
-let linker = NativeRequest.cxx(.symbol(linkerName: "_ZN7Example4Math3addEii"))
-let literal = NativeRequest.cxx(.symbol(machOName: "__ZN7Example4Math3addEii"))
+let linker = NativeDeclaration.cxx(.symbol(linkerName: "_ZN7Example4Math3addEii"))
+let literal = NativeDeclaration.cxx(.symbol(machOName: "__ZN7Example4Math3addEii"))
 let symbol = try runtime.resolveAndWait(linker)
 ```
 
@@ -142,7 +142,7 @@ Both requests identify the same symbol spelling in this example. Linker form add
 
 For example, a C linker name `_helper` corresponds to Mach-O spelling `__helper`. A mangled Swift linker name beginning with `$s` corresponds to a Mach-O spelling beginning with `_$s`. The declaration's ``NativeDeclaration/language`` remains available as metadata; exact matching does not reinterpret the name through that language's demangler.
 
-``NativeDeclaration`` remains the descriptor returned by a symbol and used to compose aliases and fallbacks. Exact declarations use the same storage checks, image scopes, lookup precedence, ambiguity errors, and image retention as source lookup. They can be mixed with source-level aliases in ``NativeSymbolRequest``. Matching an exact symbol still does not establish an invocation signature.
+A resolved symbol carries the declaration that matched. You can reuse `symbol.declaration` in another scope or as an alias or fallback. Exact declarations use the same storage checks, image scopes, lookup precedence, ambiguity errors, and image retention as source lookup. They can be mixed with source-level aliases in ``NativeSymbolRequest``. Matching an exact symbol still does not establish an invocation signature.
 
 ## Lookup precedence and failures
 
@@ -159,13 +159,10 @@ Shared-cache files are optional lookup sources, selected using cache and image i
 Use ``NativeSymbolRequest`` to describe a declaration, optional alternative spellings, and ordered image scopes. Pass several requests to `await runtime.resolve(_:)`, or `runtime.resolveAndWait(_:)`, to receive one `Result` per input:
 
 ```swift
+let refresh = NativeDeclaration.cxx(.symbol("Example::Renderer::refresh()"))
 let requests: [NativeSymbolRequest] = [
-    .init(
-        .init(name: "Example::Renderer::refresh()", language: .cxx),
-        in: [.framework(named: "Example"), .framework(named: "ExampleSupport")]
-    ),
-    .init(.init(name: "Example::counter", language: .cxx, kind: .data),
-          in: [.framework(named: "Example")])
+    .init(refresh, in: [.framework(named: "Example"), .framework(named: "ExampleSupport")]),
+    .init(.cxx(.symbol("Example::counter", kind: .data)), in: [.framework(named: "Example")])
 ]
 let results = runtime.resolveAndWait(requests)
 for result in results {
@@ -188,10 +185,8 @@ Use `fallbacks:` when one declaration should be tried only after an earlier cand
 
 ```swift
 let request = NativeSymbolRequest(
-    .init(linkerName: "_ZN7Example7counterE", language: .cxx, kind: .data),
-    fallbacks: [
-        .init(name: "Example::counter", language: .cxx, kind: .data)
-    ],
+    .cxx(.symbol(linkerName: "_ZN7Example7counterE", kind: .data)),
+    fallbacks: [.cxx(.symbol("Example::counter", kind: .data))],
     in: [.framework(named: "Example"), .framework(named: "ExampleSupport")]
 )
 let symbol = try runtime.resolveAndWait(request)
@@ -233,7 +228,7 @@ runtime.removeCachedResults(in: [.symbolLookup])
 
 This releases search indexes and symbol lookup results while preserving prepared Swift calls and type handles for reuse. Use `.swiftResolutions` to remove completed callable and key-path resolutions, or `.swiftTypes` to remove cached type lookups. These selections do not invalidate handles already held by callers. An empty set removes nothing.
 
-A ``NativeRequest`` describes a symbol, type, callable or key path to resolve. Equivalent Swift function and member requests reuse completed handles while their runtime remains alive, including handles prepared by a `prepare` closure whose result was discarded. Internal cache keys include the signature, generic arguments, declaration and ABI options, and lookup type or acquired image identities. Requests retain their existing public interface without a `Hashable` conformance. Other lookup families reuse completed symbols and native call interfaces. Prepared import and virtual-entry indexes retain their own resources; working symbol indexes are shared only by active lookups.
+A ``NativeRequest`` describes a type, callable or key path to resolve. Equivalent Swift function and member requests reuse completed handles while their runtime remains alive, including handles prepared by a `prepare` closure whose result was discarded. Internal cache keys include the signature, generic arguments, declaration and ABI options, and lookup type or acquired image identities. Requests retain their existing public interface without a `Hashable` conformance. Other lookup families reuse completed symbols and native call interfaces. Prepared import and virtual-entry indexes retain their own resources; working symbol indexes are shared only by active lookups.
 
 Each explicit image scope is acquired before cache lookup, so loading policies and retargeted filesystem paths still apply. A catalog change checks the added images against each cached lookup; unrelated additions preserve its completed preparation, while competing declarations require a new resolution. Removing an image required by a lookup also invalidates it. Partial catalog searches and failed callable resolutions are not cached. A captured class or witness slot is checked before returning its cached handle; changing that slot causes a new resolution. Previously returned handles keep their captured implementation.
 

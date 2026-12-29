@@ -2,7 +2,7 @@
 
 Describe Swift and Objective-C declarations with requests, choose async or synchronous resolution explicitly, then update earlier Swift callable and value handles to complete signatures, declaration-ordered generic arguments, and the shared runtime value interface.
 
-## Use requests for type, key path and raw symbol lookup
+## Use requests for type and key-path lookup
 
 Type and writable-key-path lookup now use the same `resolve` and `resolveAndWait` pair as callable lookup. Move the type name, representation and generic arguments into `.swift(.type(...))`; keep the image scope and loading policy on resolution.
 
@@ -11,14 +11,23 @@ Type and writable-key-path lookup now use the same `resolve` and `resolveAndWait
 | `runtime.resolveSwiftType(named: n, in: scope, genericArguments: args)` | `runtime.resolve(.swift(.type(n, genericArguments: args)), in: scope)` |
 | `runtime.resolveSwiftTypeAndWait(named: n, as: adapter, in: image)` | `runtime.resolveAndWait(.swift(.type(n, as: adapter)), in: .image(image))` |
 | `type.resolveWritableKeyPath(named: n, valueType: value, keyValueCodingKey: key)` | `type.resolve(.swift(.writableKeyPath(n, valueType: value, keyValueCodingKey: key)))` |
-| `runtime.resolve(NativeDeclaration(name: n, language: .cxx))` | `runtime.resolve(.cxx(.symbol(n)))` |
-| `runtime.resolveAndWait(NativeDeclaration(linkerName: n, language: .swift, kind: .data))` | `runtime.resolveAndWait(.swift(.symbol(linkerName: n, kind: .data)))` |
-| `runtime.resolveAndWait(NativeDeclaration(machOName: n, language: .objectiveC, kind: .data))` | `runtime.resolveAndWait(.objc(.symbol(machOName: n, kind: .data)))` |
-| `runtime.resolveAndWait(NativeDeclaration(vtableFor: n))` | `runtime.resolveAndWait(.cxx(.symbol(vtableFor: n)))` |
 
-The same change applies to the async and synchronous counterparts and to every scope and retained-image overload. Saved type and key-path requests use `NativeRequest.swift(...)`; saved symbol requests use the matching language factory. A type request retains its runtime generic arguments, and a key-path request retains its native value type. Construction performs no lookup. Type metadata caches, representation and generic validation, image ownership and caller isolation retain their existing contracts.
+The same change applies to both synchronous and asynchronous lookup in every scope. Save type and key-path requests with `NativeRequest.swift(...)`. A type request retains its runtime generic arguments, and a key-path request retains its native value type.
 
-Single raw lookup no longer accepts `NativeDeclaration` directly. Use `.symbol` with a source, `linkerName:` or `machOName:` spelling and the existing storage kind. `NativeDeclaration` remains the descriptor used in diagnostics and on returned symbols. ``NativeSymbolRequest`` still supports cross-language aliases, ordered fallback, multiple image scopes and batch partial success without an outer language wrapper. Objective-C source selectors remain callable requests, separate from exact symbol inspection.
+## Reuse symbol declarations
+
+Pass a ``NativeDeclaration`` directly to `resolve` or `resolveAndWait`. Existing calls such as `runtime.resolve(.cxx(.symbol(n)))` keep their spelling. Change the factory or explicit type when saving a symbol for later use.
+
+| Before | After |
+| --- | --- |
+| `NativeRequest.c(.symbol(n))` | `NativeDeclaration.c(.symbol(n))` |
+| `NativeRequest.cxx(.symbol(vtableFor: n))` | `NativeDeclaration.cxx(.symbol(vtableFor: n))` |
+| `NativeRequest.swift(.symbol(linkerName: n, kind: .data))` | `NativeDeclaration.swift(.symbol(linkerName: n, kind: .data))` |
+| `NativeRequest.objc(.symbol(machOName: n, kind: .data))` | `NativeDeclaration.objc(.symbol(machOName: n, kind: .data))` |
+| `NativeRequest<NativeSymbolLookupRequest>` | `NativeDeclaration` |
+| `NativeSymbolLookupRequest` | `NativeDeclaration.Symbol` |
+
+The same declaration works as the primary, an alias or a fallback in a ``NativeSymbolRequest``. You can also pass a resolved symbol's `declaration` to another lookup. Supply the scope and loading policy for that lookup separately. Keep using ``NativeRequest`` for typed calls, including Objective-C selectors.
 
 ## Qualify Swift callable requests
 

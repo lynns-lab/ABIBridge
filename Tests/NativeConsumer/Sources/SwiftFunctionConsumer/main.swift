@@ -387,11 +387,10 @@ func prepare(_ path: String) async throws -> NativeSwiftFunction<(String) -> Str
     defer { dlclose(original) }
     let runtime = ABIRuntime()
     let scope = ImageSelector.path(URL(fileURLWithPath: path))
-    let request = NativeSymbolRequest(
-        .init(name: "SwiftFunctionFixture.answer() -> Swift.Int64", language: .swift),
-        in: [scope]
+    let declaration = NativeDeclaration.swift(
+        .symbol("SwiftFunctionFixture.answer() -> Swift.Int64")
     )
-    async let preparation = runtime.resolve(request)
+    async let preparation = runtime.resolve(declaration, in: scope)
     let answer = try await runtime.resolve(
         .swift(
             .function(
@@ -402,6 +401,9 @@ func prepare(_ path: String) async throws -> NativeSwiftFunction<(String) -> Str
         in: scope
     )
     let prepared = try await preparation
+    let batch = runtime.resolveAndWait([NativeSymbolRequest(prepared.declaration, in: [scope])])
+    let resolved = try batch[0].get()
+    precondition(resolved.declaration == declaration)
     precondition(
         unsafe prepared.withUnsafeAddress { address in
             answer.symbol.withUnsafeAddress { $0 == address }

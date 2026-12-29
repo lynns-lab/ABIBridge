@@ -149,16 +149,10 @@ struct SymbolResolutionTests {
         let runtime = ABIRuntime()
         let scope = ImageSelector.path(fixture.libraryURL)
         let prefix = "_ZN\(fixture.namespace.utf8.count)\(fixture.namespace)7Counter"
-        let deleting = NativeDeclaration(linkerName: prefix + "D0Ev", language: .cxx)
-        let complete = NativeDeclaration(machOName: "_" + prefix + "D1Ev", language: .cxx)
-        let deletingSymbol = try runtime.resolveAndWait(
-            .cxx(.symbol(linkerName: deleting.name, kind: deleting.kind)),
-            in: scope
-        )
-        let completeSymbol = try runtime.resolveAndWait(
-            .cxx(.symbol(machOName: complete.name, kind: complete.kind)),
-            in: scope
-        )
+        let deleting = NativeDeclaration.cxx(.symbol(linkerName: prefix + "D0Ev"))
+        let complete = NativeDeclaration.cxx(.symbol(machOName: "_" + prefix + "D1Ev"))
+        let deletingSymbol = try runtime.resolveAndWait(deleting, in: scope)
+        let completeSymbol = try runtime.resolveAndWait(complete, in: scope)
         #expect(deletingSymbol.declaration.nameForm == .linker)
         #expect(completeSymbol.declaration.nameForm == .machO)
         #expect(
@@ -174,7 +168,7 @@ struct SymbolResolutionTests {
             NativeSymbolRequest(
                 deleting,
                 alternatives: [
-                    .init(machOName: "_" + prefix + "D0Ev", language: .cxx)
+                    .cxx(.symbol(machOName: "_" + prefix + "D0Ev"))
                 ],
                 in: [scope]
             ),
@@ -211,7 +205,7 @@ struct SymbolResolutionTests {
             .init(linkerName: prefix + "D0Ev\0suffix", language: .cxx),
         ] {
             do {
-                _ = try runtime.resolveAndWait(NativeSymbolRequest(query, in: [scope]))
+                _ = try runtime.resolveAndWait(query, in: scope)
                 Issue.record("Exact lookup must not guess prefixes or normalize whitespace")
             } catch ABIResolutionError.declarationNotFound {}
         }
@@ -247,14 +241,8 @@ struct SymbolResolutionTests {
         )
         #expect(sourceComposed != sourceDecomposed)
         let scope = ImageSelector.path(fixture.libraryURL)
-        let first = try runtime.resolveAndWait(
-            .c(.symbol(machOName: composed.name, kind: composed.kind)),
-            in: scope
-        )
-        let second = try runtime.resolveAndWait(
-            .c(.symbol(machOName: decomposed.name, kind: decomposed.kind)),
-            in: scope
-        )
+        let first = try runtime.resolveAndWait(composed, in: scope)
+        let second = try runtime.resolveAndWait(decomposed, in: scope)
         #expect(unsafe first.withUnsafeAddress { $0.load(as: Int32.self) } == 31)
         #expect(unsafe second.withUnsafeAddress { $0.load(as: Int32.self) } == 32)
         let linker = NativeDeclaration(
@@ -262,15 +250,9 @@ struct SymbolResolutionTests {
             language: .c,
             kind: .data
         )
-        let source = try runtime.resolveAndWait(
-            .c(.symbol(sourceDecomposed.name, kind: sourceDecomposed.kind)),
-            in: scope
-        )
+        let source = try runtime.resolveAndWait(sourceDecomposed, in: scope)
         #expect(unsafe source.withUnsafeAddress { $0.load(as: Int32.self) } == 32)
-        let alias = try runtime.resolveAndWait(
-            .c(.symbol(linkerName: linker.name, kind: linker.kind)),
-            in: scope
-        )
+        let alias = try runtime.resolveAndWait(linker, in: scope)
         #expect(unsafe alias.withUnsafeAddress { $0.load(as: Int32.self) } == 32)
     }
 
@@ -365,10 +347,7 @@ struct SymbolResolutionTests {
             kind: .data
         )
         do {
-            _ = try runtime.resolveAndWait(
-                .swift(.symbol(declaration.name, kind: declaration.kind)),
-                loading: .loadedOnly
-            )
+            _ = try runtime.resolveAndWait(declaration, loading: .loadedOnly)
             Issue.record("Protocol descriptors in both loaded images must remain ambiguous")
         } catch ABIResolutionError.ambiguousDeclaration(_, let candidates) {
             #expect(candidates.count == 2)
@@ -377,7 +356,7 @@ struct SymbolResolutionTests {
             try runtime.resolveImagesAndWait(matching: .path(first.libraryURL)).first
         ).identity
         let symbol = try runtime.resolveAndWait(
-            .swift(.symbol(declaration.name, kind: declaration.kind)),
+            declaration,
             in: .path(first.libraryURL),
             loading: .loadedOnly
         )
@@ -705,7 +684,7 @@ struct SymbolResolutionTests {
             kind: .data
         )
         var original: ResolvedSymbol? = try runtime.resolveAndWait(
-            .cxx(.symbol(declaration.name, kind: declaration.kind)),
+            declaration,
             in: .path(fixture.libraryURL)
         )
         let exported = unsafe original!.copyNativeHandle()
@@ -979,7 +958,7 @@ struct SymbolResolutionTests {
             )
         }
         do {
-            _ = try runtime.resolveAndWait(.cxx(.symbol(declaration.name, kind: declaration.kind)))
+            _ = try runtime.resolveAndWait(declaration)
             Issue.record("Expected two distinct definitions to be ambiguous")
         } catch ABIResolutionError.ambiguousDeclaration(_, let candidates) {
             #expect(candidates.count == 2)
@@ -998,16 +977,13 @@ struct SymbolResolutionTests {
         )
         #expect(throws: ABIResolutionError.imageNotLoaded) {
             _ = try runtime.resolveAndWait(
-                .cxx(.symbol(request.name, kind: request.kind)),
+                request,
                 in: .path(fixture.libraryURL),
                 loading: .loadedOnly
             )
         }
         try fixture.load()
-        let resolved = try runtime.resolveAndWait(
-            .cxx(.symbol(request.name, kind: request.kind)),
-            in: .path(fixture.libraryURL)
-        )
+        let resolved = try runtime.resolveAndWait(request, in: .path(fixture.libraryURL))
         fixture.close()
         runtime.removeCachedResults()
         #expect(unsafe resolved.withUnsafeAddress { $0.load(as: Int32.self) } == 42)
