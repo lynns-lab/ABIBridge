@@ -64,7 +64,7 @@ final class SwiftClosureContext {
             codeLifetime: original.codeLifetime,
             initializeResult: initializeResult
         ) { arguments, result, error in
-            interface.forwardClosure(
+            unsafe interface.forwardClosure(
                 original.implementation.function,
                 context: original.value.context,
                 arguments: arguments,

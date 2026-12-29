@@ -1157,7 +1157,7 @@ final class SwiftNativeClosureAdapter: Sendable {
             source.discriminator
         )!
         let didThrow = arguments.encoded.addresses.withUnsafeBufferPointer { arguments in
-            interface.forwardClosure(
+            unsafe interface.forwardClosure(
                 function,
                 context: context.value.context,
                 arguments: arguments.baseAddress,

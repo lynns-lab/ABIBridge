@@ -14,7 +14,7 @@ package final class RuntimeSwiftCallInterface: @unchecked Sendable {
     /// Forwards a prepared callback frame. The source interface determines
     /// whether the callee throws, even when the caller provides an error slot.
     /// Returns true when the callee initialized the error instead of the result.
-    package func forwardClosure(
+    @unsafe package func forwardClosure(
         _ function: ABIUnmanagedFunction,
         context: UnsafeMutableRawPointer?,
         arguments: UnsafePointer<UnsafeMutableRawPointer?>?,

@@ -86,20 +86,6 @@ struct SwiftHostConversion: Sendable {
 
     // MARK: Plans
 
-    var plainScalar: Identity? {
-        guard case .identity(let identity) = kind else { return nil }
-        if schema.kind == .scalar { return identity }
-        // Generic and closure plans can describe a numeric scalar by its
-        // physical layout. Check the concrete host type in that case.
-        guard schema.kind == .addressOnly || schema.kind == .loadable else { return nil }
-        func isScalar<Value>(_: Value.Type) -> Bool {
-            (CValueCodec<Value>.isScalar || Value.self == Bool.self)
-                && schema.type.size == MemoryLayout<Value>.size
-                && schema.type.alignment == MemoryLayout<Value>.alignment
-        }
-        return _openExistential(host, do: isScalar) ? identity : nil
-    }
-
     var tuple: SwiftTupleValuePlan? {
         switch kind {
         case .tuple(let plan): plan
@@ -475,14 +461,19 @@ extension SwiftHostConversion {
 // MARK: - Kinds
 
 extension SwiftHostConversion {
-    /// Restores the host representation of a result in its native storage.
-    /// Both temporary call buffers and owned results use the same rules.
+    /// Temporary call buffers and owned storage share the layout and
+    /// result preparation for values that use their native representation.
     struct Identity: Sendable {
+        let layout: (size: Int, alignment: Int)
         private let requiredType: Any.Type?
         fileprivate let constants: SwiftValueConstants
         fileprivate let booleans: [Int]
 
-        fileprivate init(_ type: Any.Type) {
+        fileprivate init<Value>(_ type: Value.Type, schema: SwiftValueSchema) {
+            layout = (
+                max(MemoryLayout<Value>.stride, schema.type.size),
+                max(MemoryLayout<Value>.alignment, schema.type.alignment)
+            )
             let requiresValue =
                 !(type is any NativeOptionalValue.Type)
                 && (type is AnyClass || type == AnyObject.self
@@ -524,11 +515,10 @@ extension SwiftHostConversion {
         schema: SwiftValueSchema,
         restoresConstants: Bool
     ) -> Self {
-        let identity = Identity(Value.self)
+        let identity = Identity(Value.self, schema: schema)
         let inputConstants = restoresConstants ? identity.constants : SwiftValueConstants(Void.self)
         let booleans = identity.booleans
-        let size = max(MemoryLayout<Value>.stride, schema.type.size)
-        let alignment = max(MemoryLayout<Value>.alignment, schema.type.alignment)
+        let (size, alignment) = identity.layout
         @Sendable func encode(_ value: UnsafeRawPointer) -> NativeValueStorage {
             if Value.self == Void.self { return NativeValueStorage(size: 0, alignment: 1) }
             let storage = NativeValueStorage(size: size, alignment: alignment)

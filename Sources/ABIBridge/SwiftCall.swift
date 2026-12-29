@@ -9,11 +9,7 @@ final class SwiftCall: Sendable {
     let errorPlan: SwiftErrorPlan?
     let values: SwiftCallValues
     private let hasTrailingValue: Bool
-    private struct ScalarCall {
-        let storage: NativeCallStorageLayout
-        let prepareResult: SwiftHostConversion.Identity.ResultPreparation?
-    }
-    private let scalar: ScalarCall?
+    private let direct: DirectCall?
     let generic: SwiftGenericCallPlan?
     let closure: SwiftGenericClosurePlan?
     let parameters: SwiftGenericParameters
@@ -83,50 +79,64 @@ final class SwiftCall: Sendable {
             )
         }
         hasTrailingValue = trailingType != nil
-        if trailingType == nil, errorPlan == nil,
-            !parameters.needsEncoding,
-            let result = values.result.conversion.plainScalar,
-            values.arguments.allSatisfy({
-                $0.convention == .borrowing && $0.conversion.plainScalar != nil
-            })
-        {
-            let storage = try NativeCallStorageLayout(
-                result: (values.result.type.size, values.result.type.alignment),
-                parameters: logical.map { ($0.size, $0.alignment) }
-            )
-            scalar = ScalarCall(storage: storage, prepareResult: result.resultPreparation)
+        if trailingType == nil, errorPlan == nil, !parameters.needsEncoding {
+            direct = try DirectCall(values)
         } else {
-            scalar = nil
+            direct = nil
         }
     }
 
-    private var scalarCall: ScalarCall? {
-        // Calls inside callbacks can carry image leases into another lifetime
-        // even when all explicit arguments are plain bytes.
-        guard let scalar, SwiftValueCodeLifetime.current == nil else { return nil }
-        return scalar
+    /// Borrowed arguments and an independent result can share one temporary
+    /// buffer when every host value uses its native representation.
+    private final class DirectCall: Sendable {
+        let storage: NativeCallStorageLayout
+        let argumentsToDestroy: [Int]
+        let prepareResult: SwiftHostConversion.Identity.ResultPreparation?
+
+        init?(_ values: SwiftCallValues) throws {
+            guard case .identity(let result) = values.result.conversion.kind else { return nil }
+            var parameters: [(size: Int, alignment: Int)] = []
+            parameters.reserveCapacity(values.arguments.count)
+            var toDestroy: [Int] = []
+            for (index, argument) in values.arguments.enumerated() {
+                guard argument.convention == .borrowing,
+                    case .identity(let identity) = argument.conversion.kind
+                else { return nil }
+                parameters.append(identity.layout)
+                if argument.hasOwnership { toDestroy.append(index) }
+            }
+            storage = try NativeCallStorageLayout(result: result.layout, parameters: parameters)
+            argumentsToDestroy = toDestroy
+            prepareResult = result.resultPreparation
+        }
     }
 
-    @unsafe private func invokeScalars<Result, each Argument>(
-        _ scalar: ScalarCall,
+    private var directCall: DirectCall? {
+        // Calls inside callbacks can carry image leases into another lifetime
+        // even when none of the explicit arguments carries one.
+        guard let direct, SwiftValueCodeLifetime.current == nil else { return nil }
+        return direct
+    }
+
+    @unsafe private func invokeDirectly<Result, each Argument>(
+        _ call: DirectCall,
         function: ABIUnmanagedFunction,
         context: UnsafeRawPointer?,
         _ values: repeat each Argument
     ) throws -> Result {
-        try scalar.storage.withStorage(
+        try call.storage.withStorage(
             trailingAddressCount: generic?.metadata.count ?? 0
         ) { addresses, output in
             var index = 0
-            for value in repeat each values {
-                withUnsafeBytes(of: value) { bytes in
-                    if let source = bytes.baseAddress {
-                        addresses[index]!.copyMemory(
-                            from: source,
-                            byteCount: bytes.count
-                        )
-                    }
-                }
+            func initialize<Value>(_ value: Value) {
+                addresses[index]!.initializeMemory(as: Value.self, repeating: value, count: 1)
                 index += 1
+            }
+            repeat initialize(each values)
+            defer {
+                for index in call.argumentsToDestroy {
+                    self.values.arguments[index].conversion.destroyNative(at: addresses[index]!)
+                }
             }
             if let generic {
                 for address in generic.metadata.addresses {
@@ -150,7 +160,7 @@ final class SwiftCall: Sendable {
                     domain: "ABIBridge.SwiftInvocation"
                 )
             }
-            try scalar.prepareResult?(output)
+            try call.prepareResult?(output)
             return output.assumingMemoryBound(to: Result.self).move()
         }
     }
@@ -161,7 +171,7 @@ final class SwiftCall: Sendable {
         typeOwner: NativeSwiftType?,
         _ values: repeat each Argument
     ) throws -> Result {
-        if let scalarCall {
+        if let directCall {
             // Keep the entry separate. Bundling it with the other owners
             // copies its full declaration and image metadata on every call.
             defer {
@@ -170,8 +180,8 @@ final class SwiftCall: Sendable {
                 withExtendedLifetime(self) {}
             }
             return try unsafe entry.withFunction { function in
-                try unsafe invokeScalars(
-                    scalarCall,
+                try unsafe invokeDirectly(
+                    directCall,
                     function: function,
                     context: context,
                     repeat each values
@@ -213,12 +223,12 @@ final class SwiftCall: Sendable {
         closure storage: SwiftClosureStorage,
         _ values: repeat each Argument
     ) throws -> Result {
-        if let scalarCall {
+        if let directCall {
             defer { withExtendedLifetime((self, storage)) {} }
             let target = storage.forwardingTarget ?? storage
             return try SwiftValueCodeLifetime.withCurrent(storage.forwardingTarget?.codeLifetime) {
-                try unsafe invokeScalars(
-                    scalarCall,
+                try unsafe invokeDirectly(
+                    directCall,
                     function: target.implementation.function,
                     context: target.value.context.map { UnsafeRawPointer($0) },
                     repeat each values

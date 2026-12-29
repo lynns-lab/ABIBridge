@@ -536,7 +536,7 @@ extension NativeSwiftClosure {
                 let unusedError = plan.errorPlan == nil ? prepared.errorPlan?.makeStorage() : nil
                 defer { withExtendedLifetime(unusedError) {} }
                 func invoke(_ arguments: UnsafePointer<UnsafeMutableRawPointer?>?) -> Bool {
-                    prepared.interface.forwardClosure(
+                    unsafe prepared.interface.forwardClosure(
                         original.implementation.function,
                         context: original.value.context,
                         arguments: arguments,
