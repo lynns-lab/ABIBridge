@@ -6,6 +6,35 @@ import MachO
 import Testing
 
 struct SymbolIndexStorageTests {
+    private func withExports(
+        _ trie: [UInt8],
+        _ body: (SymbolTables, UInt64) -> Void
+    ) {
+        let fixture = ImageMetadataFixture(linkeditCommand: LC_DYLD_EXPORTS_TRIE, payload: trie)
+        fixture.withImage { address, slide in
+            let identity = NativeImageIdentity(
+                headerAddress: address,
+                slide: slide,
+                loadGeneration: 1
+            )
+            body(SymbolTables(identity: identity), address)
+        }
+    }
+
+    @Test func exactLookupFollowsOnlyTheFirstMatchingExportEdge() {
+        let trie: [UInt8] = [
+            0, 2, 65, 0, 8, 65, 0, 13,  // Both root edges spell "A".
+            0, 1, 66, 0, 13,  // The first edge leads to "AB" only.
+            2, 0, 42, 0,
+        ]
+        withExports(trie) { tables, address in
+            let a = SymbolQuery(NativeDeclaration(machOName: "A", language: .c))
+            let ab = SymbolQuery(NativeDeclaration(machOName: "AB", language: .c))
+            #expect(tables.matches(a).isEmpty)
+            #expect(tables.matches(ab).map(\.address) == [address + 42])
+        }
+    }
+
     @Test func exactLookupSkipsEmptyExportEdgesAndTruncatedTerminals() {
         let trie: [UInt8] = [
             0, 3, 0, 10, 66, 0, 15, 67, 0, 19,  // Root edges "", "B" and "C".
@@ -14,15 +43,7 @@ struct SymbolIndexStorageTests {
             1, 0, 1, 68, 0, 25,  // "C" has flags only, followed by the edge "D".
             2, 0, 43, 0,  // "CD" is defined independently of "C".
         ]
-        let fixture = ImageMetadataFixture(linkeditCommand: LC_DYLD_EXPORTS_TRIE, payload: trie)
-        fixture.withImage { address, slide in
-            let tables = SymbolTables(
-                identity: NativeImageIdentity(
-                    headerAddress: address,
-                    slide: slide,
-                    loadGeneration: 1
-                )
-            )
+        withExports(trie) { tables, address in
             func matches(_ name: String) -> [IndexedSymbol] {
                 tables.matches(SymbolQuery(NativeDeclaration(machOName: name, language: .c)))
             }

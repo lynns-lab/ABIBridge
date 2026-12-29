@@ -706,7 +706,12 @@ final class SymbolTables {
     deinit { freed?() }
     #endif
     private let macho: MachOImage
-    private lazy var exportTrie = macho.exportTrie
+    private lazy var exportTrie = macho.exportTrie.map {
+        UnsafeBufferPointer(
+            start: $0.basePointer.assumingMemoryBound(to: UInt8.self),
+            count: $0.exportSize
+        )
+    }
     private var localSymbols: [IndexedSymbol] = []
     private var swiftTableIndices: [Int]?
     private var swiftFallbackTableIndices: [Int] = []
@@ -1057,16 +1062,89 @@ final class SymbolTables {
         return matches.symbols
     }
 
-    private func exportedOffset(named name: [UInt8]) -> Int? {
-        guard !name.isEmpty else { return nil }
-        var result: Int?
-        forEachExport(
-            descendingInto: { name.starts(with: $0) },
-            { prefix, offset in
-                if prefix.count == name.count { result = offset }
+    // Trie edges can split a UTF-8 sequence. Keep the original bytes in the
+    // image, including the NUL that the C string filters need for enumeration.
+    private struct ExportNode: Sequence, IteratorProtocol {
+        private let bytes: UnsafeBufferPointer<UInt8>
+        private let terminal: Range<Int>
+        private var offset: Int
+        private var remaining: UInt8
+
+        init?(_ bytes: UnsafeBufferPointer<UInt8>, at node: Int) {
+            var start = node
+            guard let size = Self.readULEB128(in: bytes, at: &start),
+                size <= bytes.count - start
+            else { return nil }
+            self.bytes = bytes
+            // A malformed terminal can still have readable children.
+            let end = start + Int(size)
+            terminal = start..<end
+            remaining = end < bytes.count ? bytes[end] : 0
+            offset = end + 1
+        }
+
+        var symbolOffset: Int? {
+            guard !terminal.isEmpty else { return nil }
+            var start = terminal.lowerBound
+            return ExportTrieNodeContent.read(
+                basePointer: bytes.baseAddress!,
+                maxOffset: terminal.upperBound,
+                nextOffset: &start
+            )?.symbolOffset.map { Int(bitPattern: $0) }
+        }
+
+        mutating func next() -> (terminatedLabel: UnsafeBufferPointer<UInt8>, node: Int)? {
+            while remaining > 0 {
+                remaining -= 1
+                let start = bytes.baseAddress! + offset
+                guard let end = memchr(start, 0, bytes.count - offset) else { break }
+                let label = UnsafeBufferPointer(
+                    start: start,
+                    count: UnsafeRawPointer(start).distance(to: end) + 1
+                )
+                offset += label.count
+                guard let target = Self.readULEB128(in: bytes, at: &offset) else { break }
+                guard label.count > 1, target < bytes.count else { continue }
+                return (label, Int(target))
             }
-        )
-        return result
+            remaining = 0
+            return nil
+        }
+
+        private static func readULEB128(
+            in bytes: UnsafeBufferPointer<UInt8>,
+            at offset: inout Int
+        ) -> UInt? {
+            var value: UInt = 0
+            var shift = 0
+            while offset < bytes.count {
+                let byte = bytes[offset]
+                offset += 1
+                let payload = UInt(byte & 0x7f)
+                guard shift < UInt.bitWidth, payload <= UInt.max >> shift else { return nil }
+                value |= payload << shift
+                shift += 7
+                if byte < 0x80 { return value }
+            }
+            return nil
+        }
+    }
+
+    private func exportedOffset(named name: [UInt8]) -> Int? {
+        guard let trie = exportTrie, !name.isEmpty else { return nil }
+        var offset = 0
+        var remaining = name[...]
+        while let node = ExportNode(trie, at: offset) {
+            if remaining.isEmpty { return node.symbolOffset }
+            guard
+                let child = node.first(where: {
+                    remaining.starts(with: $0.terminatedLabel.dropLast())
+                })
+            else { return nil }
+            remaining = remaining.dropFirst(child.terminatedLabel.count - 1)
+            offset = child.node
+        }
+        return nil
     }
 
     /// The symbols this image exports with names starting with `prefix` and,
@@ -1115,22 +1193,6 @@ final class SymbolTables {
         _ visit: (_ name: UnsafeBufferPointer<UInt8>, _ offset: Int) -> Void
     ) {
         guard let trie = exportTrie else { return }
-        let base = trie.basePointer.assumingMemoryBound(to: UInt8.self)
-        let size = trie.exportSize
-        func readULEB128(at offset: inout Int) -> UInt? {
-            var value: UInt = 0
-            var shift = 0
-            while offset < size {
-                let byte = base[offset]
-                offset += 1
-                let payload = UInt(byte & 0x7f)
-                guard shift < UInt.bitWidth, payload <= UInt.max >> shift else { return nil }
-                value |= payload << shift
-                shift += 7
-                if byte < 0x80 { return value }
-            }
-            return nil
-        }
         struct Edge {
             let node: Int
             let label: UnsafeBufferPointer<UInt8>
@@ -1150,36 +1212,18 @@ final class SymbolTables {
                 name.replaceSubrange(edge.parentCount..., with: edge.label)
                 guard withTerminatedName(enters) else { continue }
             }
-            var offset = edge.node
-            guard let terminalSize = readULEB128(at: &offset),
-                terminalSize <= size - offset
-            else { continue }
-            // The declared size locates the children even if this terminal cannot be decoded.
-            var child = offset + Int(terminalSize)
-            if terminalSize != 0,
-                let value = ExportTrieNodeContent.read(
-                    basePointer: base,
-                    maxOffset: child,
-                    nextOffset: &offset
-                )?.symbolOffset
-            {
-                withTerminatedName { visit($0, Int(bitPattern: value)) }
+            guard let node = ExportNode(trie, at: edge.node) else { continue }
+            if let offset = node.symbolOffset {
+                withTerminatedName { visit($0, offset) }
             }
-            guard child < size else { continue }
-            let childCount = base[child]
-            child += 1
-            for _ in 0..<childCount {
-                let start = base + child
-                guard let end = memchr(start, 0, size - child) else { break }
-                // Include the terminator for C string filters.
-                let label = UnsafeBufferPointer(
-                    start: start,
-                    count: UnsafeRawPointer(start).distance(to: end) + 1
+            for child in node {
+                pending.append(
+                    Edge(
+                        node: child.node,
+                        label: child.terminatedLabel,
+                        parentCount: name.count - 1
+                    )
                 )
-                child += label.count
-                guard let target = readULEB128(at: &child) else { break }
-                guard label.count > 1, let node = Int(exactly: target) else { continue }
-                pending.append(Edge(node: node, label: label, parentCount: name.count - 1))
             }
         }
     }
