@@ -303,7 +303,13 @@ package final class SharedCacheSymbols {
             else { return nil }
             self.data = data
             symbolStart = base + symbolsOffset
-            strings = (base + namesOffset)..<(base + namesOffset + namesCount)
+            let start = base + namesOffset
+            // Every offset through the last NUL starts a terminated string, including
+            // suffixes and the empty name. A trailing partial name is out of bounds.
+            let lastTerminator = data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                bytes[start..<(start + namesCount)].lastIndex(of: 0)
+            }
+            strings = start..<(lastTerminator.map { $0 + 1 } ?? start)
         }
 
         package func forEach(in range: Range<Int>, record: (UnsafePointer<CChar>, UInt64) -> Void) {
@@ -317,7 +323,6 @@ package final class SharedCacheSymbols {
                         let offset = Int(exactly: entry.n_un.n_strx), offset < strings.count
                     else { continue }
                     let name = bytes.baseAddress!.advanced(by: strings.lowerBound + offset)
-                    guard memchr(name, 0, strings.count - offset) != nil else { continue }
                     record(name.assumingMemoryBound(to: CChar.self), entry.n_value)
                 }
             }

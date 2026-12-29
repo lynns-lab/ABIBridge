@@ -7,6 +7,12 @@ import Testing
 struct SymbolCandidateTests {
     @Test func combinedExtractionPreservesIndependentRawCandidateMatching() {
         let groups: [[NativeDeclaration]] = [
+            [.init(name: "First.echo()", language: .swift)],
+            [.init(name: "echo()", language: .swift)],
+            [
+                .init(name: "First.echo()", language: .swift),
+                .init(name: "Second.echo()", language: .swift),
+            ],
             [
                 .init(machOName: "_café", language: .c),
                 .init(machOName: "_name\0suffix", language: .c),
