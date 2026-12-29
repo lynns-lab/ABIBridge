@@ -820,10 +820,19 @@ struct SwiftImportedFunctionHookTests {
             ),
             in: fixture.callerScope
         )
+        let callerHeader = asyncCaller.symbol.image.identity.headerAddress
         let asyncHook = try unsafe await asyncTarget.hookImportedCalls(
             in: fixture.callerScope,
             onFailure: { _ in failures.withLock { $0 += 1 } }
         ) { call, value, body, borrowed in
+            var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 128)
+            let count = backtrace_async(&frames, frames.count, nil)
+            let includesCaller = frames.prefix(count).contains { address in
+                var info = Dl_info()
+                return dladdr(address, &info) != 0
+                    && UInt(bitPattern: info.dli_fbase) == callerHeader
+            }
+            #expect(includesCaller)
             let result = try await call.proceed(value, body, borrowed)
             saved.output = result
             body.value = borrowed
