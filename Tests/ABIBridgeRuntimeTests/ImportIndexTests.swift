@@ -63,6 +63,7 @@ struct ImportIndexTests {
         #expect(next.libraryOrdinal == add.libraryOrdinal)
         let weak = try index.matches(.init(name: "ABIImportAbsent", language: .c))
         #expect(!weak.isEmpty && weak.allSatisfy(\.weak))
+        #expect(try index.matches(.init(name: "ABIImportAbsent\0suffix", language: .c)).isEmpty)
         #expect(Set(weak.map(\.address)).count == weak.count)
         // The address test and actual call can use separate non-lazy/lazy slots.
         // A lazy slot may still contain dyld's helper, even after RTLD_NOW.

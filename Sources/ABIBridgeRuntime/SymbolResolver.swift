@@ -312,11 +312,13 @@ package final class RuntimeSymbolResolver: Sendable {
             guard let self else { return true }
             let retained = try self.retain(additions, skippingUnavailable: false)
             do {
-                _ = try self.unique(
-                    declaration,
-                    images: retained.images,
-                    includingSharedCache: includingSharedCache
-                )
+                _ = try self.withCachedLookups {
+                    try self.unique(
+                        declaration,
+                        images: retained.images,
+                        includingSharedCache: includingSharedCache
+                    )
+                }
                 return true
             } catch ABIResolutionError.declarationNotFound { return false }
         }
@@ -1134,23 +1136,22 @@ package final class RuntimeSymbolResolver: Sendable {
         }
     }
 
-    private enum LookupCandidate {
-        case symbol(ResolvedSymbol)
-        case index(SymbolIndex)
-    }
-
+    /// Called inside a lookup, including when a catalog dependency checks
+    /// images that arrived after the original lookup finished.
     private func unique(
         _ declaration: NativeDeclaration,
         images: [NativeImage],
         includingSharedCache: Bool = true,
         relatedQueries: (ResolvedSymbol.Source) -> [SymbolQuery] = { _ in [] }
     ) throws -> ResolvedSymbol {
-        beginLookup()
-        defer { endLookup() }
-        // A lookup keeps one snapshot through explicit invalidation, including
-        // symbols cached before the lookup began and indexes it still has to scan.
-        let (cachedQuery, candidates, generation) = state.withLock { state in
-            let candidates = images.map { image -> LookupCandidate in
+        // Keep one snapshot across explicit invalidation. Partition it once
+        // so image definitions still take precedence over shared-cache ones.
+        var indexes: [SymbolIndex] = []
+        var cachedPrimary: [ResolvedSymbol] = []
+        var cachedFallback: [ResolvedSymbol] = []
+        let (cachedQuery, generation) = state.withLock { state in
+            indexes.reserveCapacity(images.count)
+            for image in images {
                 let primary = SymbolKey(
                     image: image.identity,
                     declaration: declaration,
@@ -1161,28 +1162,19 @@ package final class RuntimeSymbolResolver: Sendable {
                     declaration: declaration,
                     source: .sharedCache
                 )
-                if let symbol = state.resolvedSymbols[primary] { return .symbol(symbol) }
-                if let symbol = state.resolvedSymbols[shared] { return .symbol(symbol) }
-                return .index(state.index(for: image, makingIndex: makeIndex))
+                if let symbol = state.resolvedSymbols[primary] {
+                    cachedPrimary.append(symbol)
+                } else if let symbol = state.resolvedSymbols[shared] {
+                    cachedFallback.append(symbol)
+                } else {
+                    indexes.append(state.index(for: image, makingIndex: makeIndex))
+                }
             }
-            return (state.lookups.queries[declaration], candidates, state.cacheGeneration)
+            return (state.lookups.queries[declaration], state.cacheGeneration)
         }
-        let indexes = candidates.compactMap { candidate -> SymbolIndex? in
-            if case .index(let index) = candidate { return index }
-            return nil
-        }
-        func cachedSymbols(_ source: ResolvedSymbol.Source) -> [ResolvedSymbol] {
-            candidates.compactMap { candidate in
-                if case .symbol(let symbol) = candidate, symbol.source == source { return symbol }
-                return nil
-            }
-        }
-        let cachedPrimary = cachedSymbols(.image)
         if indexes.isEmpty {
             let matches =
-                !cachedPrimary.isEmpty
-                ? cachedPrimary
-                : includingSharedCache ? cachedSymbols(.sharedCache) : []
+                cachedPrimary.isEmpty && includingSharedCache ? cachedFallback : cachedPrimary
             return try select(declaration, from: matches)
         }
         let query = cachedQuery ?? SymbolQuery(declaration)
@@ -1199,7 +1191,7 @@ package final class RuntimeSymbolResolver: Sendable {
         lazy var exactNames = related.isEmpty ? nil : SymbolCandidateMatcher([query] + related)
         var hasKindMismatch = false
         func matches(_ source: ResolvedSymbol.Source) throws -> [ResolvedSymbol] {
-            var symbols = cachedSymbols(source)
+            var symbols = source == .image ? cachedPrimary : cachedFallback
             for index in indexes {
                 switch try index.resolveCandidate(query, source: source, exactNames: exactNames) {
                 case .missing: break

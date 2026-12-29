@@ -429,7 +429,7 @@ struct SwiftSymbolIndexTests {
         var data = Data(repeating: 0, count: 7)
         let section = UInt8(N_SECT)
         for (offset, address, type) in [
-            (UInt32(0), UInt64(0x1000), section), (7, 0x2000, section),
+            (UInt32(0), UInt64(0x1000), section), (7, 0x2000, section | UInt8(N_EXT | N_PEXT)),
             (.max, 0x3000, section), (27, 0x4000, section),
             (0, 0x5000, section | 0x20), (7, 0x6000, UInt8(N_ABS)),
         ] {
