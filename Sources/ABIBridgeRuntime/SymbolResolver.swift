@@ -522,34 +522,47 @@ package final class RuntimeSymbolResolver: Sendable {
 
     private struct Batch {
         enum Scan: Hashable {
-            case image(ArraySlice<ImageSelector>)
-            case sharedCache
+            case image(ArraySlice<ImageSelector>, ImageLoadingPolicy)
+            case sharedCache(Scope)
+
+            init(_ request: NativeSymbolRequest, at step: Int, source: ResolvedSymbol.Source) {
+                switch source {
+                case .image:
+                    self = .image(request.imageScopes[...step], request.loading)
+                case .sharedCache:
+                    let scope = Scope(selector: request.imageScopes[step], loading: request.loading)
+                    self = .sharedCache(scope)
+                }
+            }
         }
 
         struct Group {
             var positions: [Int] = []
-            var queries: [Scan: [SymbolQuery]] = [:]
+            var queries: [SymbolQuery]?
         }
 
         let requests: [NativeSymbolRequest]
         var position = 0
         var scopes: [Scope: SearchScope] = [:]
-        lazy var groups: [Scope: Group] = {
-            var result: [Scope: Group] = [:]
+        var groups: [Scan: Group] = [:]
+
+        // Index a search depth only when a request reaches it. Shared-cache
+        // reads can cover the same scope across different search orders.
+        mutating func indexRequests(at step: Int, source: ResolvedSymbol.Source) {
             for index in position..<requests.count {
                 let request = requests[index]
-                for selector in request.imageScopes {
-                    let key = Scope(selector: selector, loading: request.loading)
-                    result[key, default: Group()].positions.append(index)
+                let indices = request.imageScopes.indices
+                let steps = source == .image ? indices.dropFirst(step).prefix(1) : indices
+                for offset in steps {
+                    let scan = Scan(request, at: offset, source: source)
+                    groups[scan, default: Group()].positions.append(index)
                 }
             }
-            return result
-        }()
+        }
 
         // Keep the plan available for every index. An earlier query may
         // already be covered without reading the table for the other names.
         mutating func relatedQueries(
-            for key: Scope,
             through step: Int,
             source: ResolvedSymbol.Source,
             in scope: SearchScope,
@@ -557,19 +570,17 @@ package final class RuntimeSymbolResolver: Sendable {
         ) -> [SymbolQuery] {
             let current = requests[position]
             guard position + 1 < requests.count || !current.alternatives.isEmpty else { return [] }
-            let scan: Scan = source == .image ? .image(current.imageScopes[...step]) : .sharedCache
-            if let queries = groups[key]?.queries[scan] { return queries }
+            let scan = Scan(current, at: step, source: source)
+            if let queries = groups[scan]?.queries { return queries }
+            if groups[scan] == nil { indexRequests(at: step, source: source) }
             var names = current.alternatives
-            for index in groups[key]?.positions ?? [] where index > position {
+            for index in groups[scan]?.positions ?? [] where index > position {
                 let request = requests[index]
-                if case .image(let prefix) = scan, !request.imageScopes.starts(with: prefix) {
-                    continue
-                }
                 names.append(request.declaration)
                 names += request.alternatives
             }
             let queries = resolver.pendingQueries(names, in: scope, source: source)
-            groups[key]?.queries[scan] = queries
+            groups[scan]?.queries = queries
             return queries
         }
     }
@@ -582,7 +593,10 @@ package final class RuntimeSymbolResolver: Sendable {
         source: ResolvedSymbol.Source
     ) -> [SymbolQuery] {
         guard !names.isEmpty else { return [] }
-        let candidates = source == .image ? names.filter(\.usesExactSpelling) : names
+        var seen: Set<NativeDeclaration> = []
+        let candidates = names.filter {
+            (source == .sharedCache || $0.usesExactSpelling) && seen.insert($0).inserted
+        }
         let pending: [NativeDeclaration]
         switch scope {
         case .automatic(let cache):
@@ -680,7 +694,6 @@ package final class RuntimeSymbolResolver: Sendable {
                         guard isPrimary else { return [] }
                         if source == .image && searchedImages { return aliases }
                         return batch.relatedQueries(
-                            for: key,
                             through: step,
                             source: source,
                             in: search,

@@ -237,10 +237,11 @@ package struct SymbolCandidateMatcher {
     private var swiftQueries: [SymbolQuery] = []
 
     package init(_ queries: [SymbolQuery]) {
+        var seen: Set<[UInt8]> = []
         for query in queries {
             switch query.candidateScope {
             case .exact(let bytes):
-                guard !query.exactNeedle.isEmpty else { continue }
+                guard !query.exactNeedle.isEmpty, seen.insert(bytes).inserted else { continue }
                 exactNames.append((storage.count, bytes))
                 storage += query.exactNeedle
             case .cxxOwner(let owner):
@@ -995,7 +996,8 @@ final class SymbolTables {
     // in this scope on the same pass, including empty results. Export trie
     // and shared-cache lookup still run only when a name is requested.
     func collectExactNames(for query: SymbolQuery, using batch: () -> SymbolCandidateMatcher?) {
-        guard linkerNames[query.key] == nil, let matcher = batch() else { return }
+        guard linkerNames[query.key] == nil, let matcher = batch(), matcher.exactNames.count > 1
+        else { return }
         let matches = matcher.withMatcher { tableSymbols(matching: $0) }
         let grouped = Dictionary(grouping: matches) { Array($0.name.utf8) }
         for (_, key) in matcher.exactNames where linkerNames[key] == nil {
