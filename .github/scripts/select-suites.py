@@ -4,23 +4,15 @@ import subprocess
 import sys
 
 
-def mutation_jobs(profile, *revisions):
-    command = (['diff', '--no-renames', '--no-ext-diff', '--diff-filter=AMT', '--name-only', *revisions]
-               if revisions else ['ls-files'])
-    paths = subprocess.check_output(['git', *command, '-z', '--', 'Sources/*.swift'])
-    sources = paths.decode('utf-8', 'surrogateescape').split('\0')[:-1]
-    jobs = []
-    for name, directories in (
-        ('runtime', ('Sources/ABIBridgeRuntime/',)),
-        ('api', ('Sources/ABIBridge/', 'Sources/ABIBridgeRuntime/')),
-        ('swiftui', ('Sources/ABIBridgeSwiftUI/',)),
-    ):
-        if profile and name != profile:
-            continue
-        files = [path for path in sources if path.startswith(directories)]
-        if files:
-            jobs.append({'profile': name, 'files': files})
-    return jobs
+def mutation_sources(profile):
+    targets = {
+        'runtime': ['ABIBridgeRuntime'],
+        'api': ['ABIBridge', 'ABIBridgeRuntime'],
+        'swiftui': ['ABIBridgeSwiftUI'],
+    }[profile]
+    patterns = [f'Sources/{target}/*.swift' for target in targets]
+    paths = subprocess.check_output(['git', 'ls-files', '-z', '--', *patterns])
+    return paths.decode('utf-8', 'surrogateescape').split('\0')[:-1]
 
 
 def platform_jobs(base, head):
@@ -64,7 +56,7 @@ def platform_jobs(base, head):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--mutations':
-        print('matrix=' + json.dumps(mutation_jobs(*sys.argv[2:])))
+        print('files=' + json.dumps(mutation_sources(sys.argv[2])))
     else:
         devices, simulator = platform_jobs(*sys.argv[1:])
         print('devices=' + str(devices).lower())
