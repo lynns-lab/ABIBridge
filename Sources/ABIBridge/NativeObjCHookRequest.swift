@@ -62,12 +62,12 @@ public struct NativeObjCHookRequest {
     /// Describes a method hook to install alongside other Objective-C hooks.
     ///
     /// - Parameters:
-    /// - type: The requested class.
-    /// - request: The selector, explicit arguments, result, and ownership. Hooks require a fixed nonthrowing signature.
-    /// - classMethod: Whether this describes a metaclass method.
-    /// - owner: Optional lifetime owner for the first published fallback.
-    /// - onFailure: Synchronous callback/conversion error handler.
-    /// - body: The typed callback and scoped continuation.
+    ///   - request: The selector, explicit arguments, result, and ownership. Hooks require a fixed nonthrowing signature.
+    ///   - type: The requested class.
+    ///   - classMethod: Whether this describes a metaclass method.
+    ///   - owner: Optional lifetime owner for the first published fallback.
+    ///   - onFailure: A synchronous handler for callback and conversion errors.
+    ///   - body: The typed callback and scoped continuation.
     @unsafe public static func method<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on type: AnyClass,

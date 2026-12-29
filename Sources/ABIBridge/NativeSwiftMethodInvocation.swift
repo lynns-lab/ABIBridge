@@ -45,7 +45,7 @@ struct SwiftHookReceiverView: Sendable {
 
 /// A scoped Swift receiver and continuation for an intercepted instance method.
 ///
-/// Access requires an active callback and the original thread for synchronous signatures or the same Swift task for asynchronous signatures. Copied diagnostic metadata remains readable after return; a saved invocation does not preserve its native frame or captures. `proceed` does not redispatch.
+/// Access requires an active callback and the original thread for synchronous signatures or the same Swift task for asynchronous signatures. Copied diagnostic metadata remains readable after return; a saved invocation does not preserve its native frame or captures. `proceed` calls the next implementation without dispatching the method again. If the native method throws, `proceed` throws ``NativeSwiftError``.
 public struct NativeSwiftMethodInvocation<Signature>: CustomStringConvertible {
     let frame: SwiftHookFrame
     let prepared: SwiftCallValues

@@ -138,6 +138,8 @@ final class SwiftHookFrame {
 /// The next implementation of a concrete Swift function, scoped to one callback.
 ///
 /// Later hooks wrap earlier hooks. `proceed` traverses that snapshot and then calls the captured predecessor with the incoming Swift context. It does not resolve the source declaration again. Saving this value preserves diagnostics, but does not extend its call frame or retain callback captures after return. Synchronous continuations stay on the entering thread. Async continuations remain valid across suspension on the same Swift task until the callback ends.
+///
+/// If the native implementation throws, `proceed` throws ``NativeSwiftError``. Use ``NativeSwiftError/withUnderlyingError(_:)`` to inspect the original error.
 public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible {
     let frame: SwiftHookFrame
     let prepared: SwiftCallValues
@@ -152,7 +154,7 @@ public struct NativeSwiftFunctionInvocation<Signature>: CustomStringConvertible 
     ///
     /// Reference arguments keep their identity. Later callbacks and the native implementation see changes to the same objects.
     ///
-    /// - Throws: An error if the callback expired, the thread is wrong, or the arguments or result can't be converted.
+    /// - Throws: ``NativeSwiftError`` if the native implementation throws, or an error if the callback expired, the thread is wrong, or the arguments or result can't be converted.
     public func proceed<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result

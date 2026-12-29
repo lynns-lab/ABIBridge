@@ -2,7 +2,7 @@
 
 Match the native function's isolation convention and await its result.
 
-For an `@concurrent` function, include the attribute in the requested signature.
+For an `@concurrent` function, include the attribute in the requested signature. Await the resulting ``NativeSwiftFunction`` when you call it.
 
 ```swift
 let load = try await ABIRuntime.shared.resolve(.swift(.function(

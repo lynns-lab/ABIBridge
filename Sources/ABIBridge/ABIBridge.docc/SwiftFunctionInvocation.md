@@ -143,7 +143,7 @@ Invocation can throw bridge errors even when the native signature is nonthrowing
 
 For an array or set, use `[E]`. For a dictionary, use `[K: V]` when `K` is the native key type, or `[(key: K, value: V)]` otherwise. Each element, key, or value can use its native type, `NativeSwiftValue`, or `NativeSwiftValue?` for an optional. The bridge checks the types and copies elements in both directions.
 
-Sets and dictionaries return elements in iteration order. On input, the first equal member or key wins, with the last value for a duplicate key. The bridge rejects `inout` collections and deeper nesting such as `[NativeSwiftValue]?` or `[[NativeSwiftValue]]`.
+Sets and dictionaries return elements in iteration order. On input, the first equal member or key wins, with the last value for a duplicate key. Collections containing runtime value handles cannot be passed as `inout` or nested more deeply, as in `[NativeSwiftValue]?` or `[[NativeSwiftValue]]`. Ordinary Swift collections such as `NativeSwiftInout<[String]>` support writeback.
 
 An optional's payload and tag pass as integer data. For example, `UInt32?` takes one integer register and `Double?` takes two. Where a payload has an unused representation, as in `Bool?`, it can represent `nil`. The bridge rejects nonpointer `ABIBridgeValue?` and optionals of thin metatypes.
 

@@ -150,9 +150,9 @@ The runtime searches loaded symbol tables and exports first. If no definition ma
 
 Available images can yield a match while unrelated images are still initializing. If no match is found and some registered images remain unavailable, lookup throws `ABIResolutionError.imageUnavailable`. Partial scopes are not cached, even in a batch: initializer completion leaves the catalog revision unchanged. A later lookup can discover that image or new ambiguity without a cache reset.
 
-Multiple definitions at the same level throw ``ABIResolutionError/ambiguousDeclaration(_:candidates:)``. The error lists each candidate's image and address.
+Multiple definitions at the same level throw ``ABIResolutionError/ambiguousDeclaration(_:candidates:)``. The candidates can be image paths or declaration names, depending on the lookup.
 
-Swift can emit copies of an extended existential shape or an imported type descriptor in several modules. Lookup treats copies as one definition when the runtime does. This includes shapes for the same existential type and nonunique descriptors with the same kind, parents, and name.
+Swift can emit copies of an extended existential shape or an imported type descriptor in several modules. Lookup treats copies as one definition when the runtime does. This includes shapes for the same existential type and nonunique descriptors with the same kind, parents, and name. When the runtime treats the records as distinct, the ambiguity error lists the image and address of each record.
 
 A match outside the requested code or data storage throws ``ABIResolutionError/invalidAddress``. A section's bounds don't tell you the size of a function or value. Thread-local descriptors and storage templates don't provide a process-wide variable address.
 
