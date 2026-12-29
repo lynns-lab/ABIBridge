@@ -11,6 +11,43 @@ package final class RuntimeSwiftCallInterface: @unchecked Sendable {
         key == other.key
     }
 
+    /// Forwards a prepared callback frame. The source interface determines
+    /// whether the callee throws, even when the caller provides an error slot.
+    /// Returns true when the callee initialized the error instead of the result.
+    @unsafe package func forwardClosure(
+        _ function: ABIUnmanagedFunction,
+        context: UnsafeMutableRawPointer?,
+        arguments: UnsafePointer<UnsafeMutableRawPointer?>?,
+        result: UnsafeMutableRawPointer,
+        error: UnsafeMutableRawPointer?
+    ) -> Bool {
+        var didThrow = false
+        let success: Bool
+        if key.error != nil {
+            success = ABIUnsafeInvokeSwiftThrowingCallInterface(
+                handle,
+                function,
+                result,
+                arguments,
+                context,
+                error,
+                &didThrow,
+                nil
+            )
+        } else {
+            success = ABIUnsafeInvokeSwiftCallInterface(
+                handle,
+                function,
+                result,
+                arguments,
+                context,
+                nil
+            )
+        }
+        precondition(success, "A prepared closure must have a valid call frame.")
+        return didThrow
+    }
+
     package func closureEntry(
         functions: ABISwiftThrowingClosureCallbackFunctions
     ) throws -> RuntimeSwiftClosureCallbackOwner {

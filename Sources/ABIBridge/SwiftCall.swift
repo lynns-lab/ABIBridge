@@ -9,7 +9,7 @@ final class SwiftCall: Sendable {
     let errorPlan: SwiftErrorPlan?
     let values: SwiftCallValues
     private let hasTrailingValue: Bool
-    private let scalarStorage: NativeCallStorageLayout?
+    private let direct: DirectCall?
     let generic: SwiftGenericCallPlan?
     let closure: SwiftGenericClosurePlan?
     let parameters: SwiftGenericParameters
@@ -79,166 +79,187 @@ final class SwiftCall: Sendable {
             )
         }
         hasTrailingValue = trailingType != nil
-        if trailingType == nil, errorPlan == nil,
-            !parameters.needsEncoding,
-            values.result.conversion.isPlainScalar,
-            values.arguments.allSatisfy({
-                $0.convention == .borrowing && $0.conversion.isPlainScalar
-            })
-        {
-            scalarStorage = try NativeCallStorageLayout(
-                result: (values.result.type.size, values.result.type.alignment),
-                parameters: logical.map { ($0.size, $0.alignment) }
-            )
+        if trailingType == nil, errorPlan == nil, !parameters.needsEncoding {
+            direct = try DirectCall(values)
         } else {
-            scalarStorage = nil
+            direct = nil
         }
     }
 
-    private func scalarLayout(receiver: NativeValueStorage?) -> NativeCallStorageLayout? {
-        // Receivers and calls inside callbacks can carry image leases into another
-        // lifetime even when all explicit arguments are plain bytes.
-        guard let scalarStorage, receiver == nil, SwiftValueCodeLifetime.current == nil else {
-            return nil
+    /// Borrowed arguments and an independent result can share one temporary
+    /// buffer when every host value uses its native representation.
+    private final class DirectCall: Sendable {
+        let storage: NativeCallStorageLayout
+        let argumentsToDestroy: [Int]
+        let prepareResult: SwiftHostConversion.Identity.ResultPreparation?
+
+        init?(_ values: SwiftCallValues) throws {
+            guard case .identity(let result) = values.result.conversion.kind else { return nil }
+            var parameters: [(size: Int, alignment: Int)] = []
+            parameters.reserveCapacity(values.arguments.count)
+            var toDestroy: [Int] = []
+            for (index, argument) in values.arguments.enumerated() {
+                guard argument.convention == .borrowing,
+                    case .identity(let identity) = argument.conversion.kind
+                else { return nil }
+                parameters.append(identity.layout)
+                if argument.hasOwnership { toDestroy.append(index) }
+            }
+            storage = try NativeCallStorageLayout(result: result.layout, parameters: parameters)
+            argumentsToDestroy = toDestroy
+            prepareResult = result.resultPreparation
         }
-        return scalarStorage
     }
 
-    @unsafe private func invokeScalars<Result, each Argument>(
-        _ scalarStorage: NativeCallStorageLayout,
+    private var directCall: DirectCall? {
+        // Calls inside callbacks can carry image leases into another lifetime
+        // even when none of the explicit arguments carries one.
+        guard let direct, SwiftValueCodeLifetime.current == nil else { return nil }
+        return direct
+    }
+
+    @unsafe private func invokeDirectly<Result, each Argument>(
+        _ call: DirectCall,
         function: ABIUnmanagedFunction,
         context: UnsafeRawPointer?,
-        retaining owner: Any?,
-        retainingCode codeOwner: Any?,
-        didInvoke: (() -> Void)?,
         _ values: repeat each Argument
     ) throws -> Result {
-        try withExtendedLifetime((owner, codeOwner, self)) {
-            try scalarStorage.withStorage(
-                trailingAddressCount: generic?.metadata.count ?? 0
-            ) { addresses, output in
-                var index = 0
-                for value in repeat each values {
-                    withUnsafeBytes(of: value) { bytes in
-                        if let source = bytes.baseAddress {
-                            addresses[index]!.copyMemory(
-                                from: source,
-                                byteCount: bytes.count
-                            )
-                        }
-                    }
+        try call.storage.withStorage(
+            trailingAddressCount: generic?.metadata.count ?? 0
+        ) { addresses, output in
+            var index = 0
+            func initialize<Value>(_ value: Value) {
+                addresses[index]!.initializeMemory(as: Value.self, repeating: value, count: 1)
+                index += 1
+            }
+            repeat initialize(each values)
+            defer {
+                for index in call.argumentsToDestroy {
+                    self.values.arguments[index].conversion.destroyNative(at: addresses[index]!)
+                }
+            }
+            if let generic {
+                for address in generic.metadata.addresses {
+                    addresses[index] = address
                     index += 1
                 }
-                if let generic {
-                    for address in generic.metadata.addresses {
-                        addresses[index] = address
-                        index += 1
-                    }
-                }
-                var failure: OpaquePointer?
-                guard
-                    ABIUnsafeInvokeSwiftCallInterface(
-                        interface.handle,
-                        function,
-                        output,
-                        addresses.baseAddress,
-                        context,
-                        &failure
-                    )
-                else {
-                    throw consumeRuntimeCallFailure(
-                        failure,
-                        domain: "ABIBridge.SwiftInvocation"
-                    )
-                }
-                didInvoke?()
-                return try self.values.decode(
-                    NativeValueStorage(borrowing: output, owner: self),
-                    retaining: owner,
-                    retainingCode: codeOwner
+            }
+            var failure: OpaquePointer?
+            guard
+                ABIUnsafeInvokeSwiftCallInterface(
+                    interface.handle,
+                    function,
+                    output,
+                    addresses.baseAddress,
+                    context,
+                    &failure
+                )
+            else {
+                throw consumeRuntimeCallFailure(
+                    failure,
+                    domain: "ABIBridge.SwiftInvocation"
                 )
             }
+            try call.prepareResult?(output)
+            return output.assumingMemoryBound(to: Result.self).move()
         }
     }
 
     @unsafe func unsafeInvoke<Result, each Argument>(
-        entry: SwiftEntry, context: UnsafeRawPointer? = nil,
-        trailingValue: NativeValueStorage? = nil, receiverStorage: NativeValueStorage? = nil, retaining owner: Any? = nil,
-        retainingCode codeOwner: Any? = nil,
-        didInvoke: (() -> Void)? = nil,
+        entry: SwiftEntry,
+        context: UnsafeRawPointer?,
+        typeOwner: NativeSwiftType?,
         _ values: repeat each Argument
     ) throws -> Result {
-        try self.values.requireIndependentResult()
-        if let layout = scalarLayout(receiver: receiverStorage) {
+        if let directCall {
+            // Keep the entry separate. Bundling it with the other owners
+            // copies its full declaration and image metadata on every call.
+            defer {
+                withExtendedLifetime(entry) {}
+                withExtendedLifetime(typeOwner) {}
+                withExtendedLifetime(self) {}
+            }
             return try unsafe entry.withFunction { function in
-                try unsafe invokeScalars(
-                    layout,
+                try unsafe invokeDirectly(
+                    directCall,
                     function: function,
                     context: context,
-                    retaining: owner,
-                    retainingCode: codeOwner,
-                    didInvoke: didInvoke,
                     repeat each values
                 )
             }
         }
-        return try unsafe invoke(entry: entry, context: context, trailingValue: trailingValue, receiverStorage: receiverStorage,
-            retaining: owner, retainingCode: codeOwner, didInvoke: didInvoke, repeat each values) { output, owner, codeOwner in
+        try self.values.requireIndependentResult()
+        return try unsafe invoke(
+            entry: entry,
+            context: context,
+            retaining: (entry.symbol, typeOwner),
+            retainingCode: typeOwner?.image,
+            repeat each values
+        ) { output, owner, codeOwner in
             try self.values.decode(output, retaining: owner, retainingCode: codeOwner)
         }
     }
 
     @unsafe func unsafeInvoke<Result: ~Copyable, each Argument>(
-        entry: SwiftEntry, context: UnsafeRawPointer? = nil,
-        trailingValue: NativeValueStorage? = nil, receiverStorage: NativeValueStorage? = nil, retaining owner: Any? = nil,
-        retainingCode codeOwner: Any? = nil,
-        didInvoke: (() -> Void)? = nil,
+        entry: SwiftEntry,
+        context: UnsafeRawPointer?,
+        typeOwner: NativeSwiftType?,
         _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Result
     ) throws -> Result {
         let result = try self.values.scopedResult()
-        return try unsafe invoke(entry: entry, context: context, trailingValue: trailingValue, receiverStorage: receiverStorage,
-            retaining: owner, retainingCode: codeOwner, didInvoke: didInvoke, repeat each values) { output, _, _ in
+        return try unsafe invoke(
+            entry: entry,
+            context: context,
+            retaining: (entry.symbol, typeOwner),
+            retainingCode: typeOwner?.image,
+            repeat each values
+        ) { output, _, _ in
             try result.withBorrowedResult(output, body)
         }
     }
 
     @unsafe func unsafeInvoke<Result, each Argument>(
-        function: ABIUnmanagedFunction, context: UnsafeRawPointer? = nil,
-        trailingValue: NativeValueStorage? = nil, receiverStorage: NativeValueStorage? = nil, retaining owner: Any?,
-        retainingCode codeOwner: Any? = nil, images: [NativeImage] = [],
-        didInvoke: (() -> Void)? = nil, _ values: repeat each Argument
+        closure storage: SwiftClosureStorage,
+        _ values: repeat each Argument
     ) throws -> Result {
-        try self.values.requireIndependentResult()
-        if let layout = scalarLayout(receiver: receiverStorage) {
-            return try withExtendedLifetime(images) {
-                try unsafe invokeScalars(
-                    layout,
-                    function: function,
-                    context: context,
-                    retaining: owner,
-                    retainingCode: codeOwner,
-                    didInvoke: didInvoke,
+        if let directCall {
+            defer { withExtendedLifetime((self, storage)) {} }
+            let target = storage.forwardingTarget ?? storage
+            return try SwiftValueCodeLifetime.withCurrent(storage.forwardingTarget?.codeLifetime) {
+                try unsafe invokeDirectly(
+                    directCall,
+                    function: target.implementation.function,
+                    context: target.value.context.map { UnsafeRawPointer($0) },
                     repeat each values
                 )
             }
         }
-        return try unsafe invoke(function: function, context: context, trailingValue: trailingValue, receiverStorage: receiverStorage,
-            retaining: owner, retainingCode: codeOwner, images: images, didInvoke: didInvoke, repeat each values) { output, owner, codeOwner in
+        try self.values.requireIndependentResult()
+        return try unsafe invoke(
+            function: storage.implementation.function,
+            context: storage.value.context.map { UnsafeRawPointer($0) },
+            retaining: storage,
+            retainingCode: storage.codeOwner,
+            repeat each values
+        ) { output, owner, codeOwner in
             try self.values.decode(output, retaining: owner, retainingCode: codeOwner)
         }
     }
 
     @unsafe func unsafeInvoke<Result: ~Copyable, each Argument>(
-        function: ABIUnmanagedFunction, context: UnsafeRawPointer? = nil,
-        trailingValue: NativeValueStorage? = nil, receiverStorage: NativeValueStorage? = nil, retaining owner: Any?,
-        retainingCode codeOwner: Any? = nil, images: [NativeImage] = [],
-        didInvoke: (() -> Void)? = nil, _ values: repeat each Argument,
+        closure storage: SwiftClosureStorage,
+        _ values: repeat each Argument,
         withResult body: (NativeSwiftBorrowedValue) throws -> Result
     ) throws -> Result {
         let result = try self.values.scopedResult()
-        return try unsafe invoke(function: function, context: context, trailingValue: trailingValue, receiverStorage: receiverStorage,
-            retaining: owner, retainingCode: codeOwner, images: images, didInvoke: didInvoke, repeat each values) { output, _, _ in
+        return try unsafe invoke(
+            function: storage.implementation.function,
+            context: storage.value.context.map { UnsafeRawPointer($0) },
+            retaining: storage,
+            retainingCode: storage.codeOwner,
+            repeat each values
+        ) { output, _, _ in
             try result.withBorrowedResult(output, body)
         }
     }
@@ -265,7 +286,8 @@ final class SwiftCall: Sendable {
     @unsafe func invoke<Result: ~Copyable, each Argument>(
         function: ABIUnmanagedFunction, context: UnsafeRawPointer? = nil,
         trailingValue: NativeValueStorage? = nil, receiverStorage: NativeValueStorage? = nil, retaining owner: Any?,
-        retainingCode codeOwner: Any? = nil, images: [NativeImage] = [],
+        retainingCode codeOwner: Any? = nil,
+        images: @autoclosure () -> [NativeImage] = [],
         didInvoke: (() -> Void)? = nil, _ values: repeat each Argument,
         processingResult: (NativeValueStorage, Any?, Any?) throws -> Result
     ) throws -> Result {
@@ -276,13 +298,13 @@ final class SwiftCall: Sendable {
         if let trailingValue { addresses.append(trailingValue.address) }
         if let generic { addresses.append(contentsOf: generic.metadata.addresses) }
         let output = self.values.result.makeStorage()
-        var lifetimes = transfer.codeLifetimes
-        if let lifetime = trailingValue?.codeLifetime { lifetimes.append(lifetime) }
-        if let lifetime = receiverStorage?.codeLifetime { lifetimes.append(lifetime) }
-        if let lifetime = output.codeLifetime { lifetimes.append(lifetime) }
-        if let lifetime = SwiftValueCodeLifetime.current { lifetimes.append(lifetime) }
-        let lifetime = SwiftValueCodeLifetime.connect(lifetimes,
-            retaining: images + (generic?.binding.images ?? []) + (generic?.binding.typeOwners.flatMap(\.codeImages) ?? []))
+        let lifetime = transfer.connectCodeLifetimes(
+            trailingValue: trailingValue,
+            receiver: receiverStorage,
+            result: output,
+            generic: generic,
+            images: images()
+        )
         let codeOwners: Any = (codeOwner, generic, closure, lifetime)
         let nativeError = errorPlan?.makeStorage()
         var didThrow = false

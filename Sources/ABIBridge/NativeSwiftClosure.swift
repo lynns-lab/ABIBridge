@@ -33,6 +33,13 @@ enum SwiftClosureCall {
         return self
     }
 
+    func resolvedSynchronous() throws -> (SwiftClosureStorage, SwiftCall) {
+        guard case .synchronous(let storage, let prepared) = try resolved() else {
+            preconditionFailure("A synchronous closure has a synchronous call plan.")
+        }
+        return (storage, prepared)
+    }
+
     nonisolated(nonsending) func resolvedAsync() async throws -> SwiftClosureCall {
         if case .host(let host) = self { return try await host.resolvedAsync() }
         if case .borrowed(_, _, let resolveAsynchronous?, _) = self {
@@ -198,32 +205,16 @@ public struct NativeSwiftClosure<Signature> {
         _ values: repeat each Argument
     ) throws -> Result
     where Signature == (repeat each Argument) throws(Failure) -> Result {
-        guard case .synchronous(let storage, let prepared) = try call.resolved() else {
-            preconditionFailure("A synchronous closure has a synchronous call plan.")
-        }
-        return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
-            repeat each values
-        )
+        let (storage, prepared) = try call.resolvedSynchronous()
+        return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
 
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
     where Signature == @Sendable (repeat each Argument) throws(Failure) -> Result {
-        guard case .synchronous(let storage, let prepared) = try call.resolved() else {
-            preconditionFailure("A synchronous closure has a synchronous call plan.")
-        }
-        return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
-            repeat each values
-        )
+        let (storage, prepared) = try call.resolvedSynchronous()
+        return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
 
     /// Calls a MainActor-isolated native closure while preserving its isolation.
@@ -232,16 +223,8 @@ public struct NativeSwiftClosure<Signature> {
         _ values: repeat each Argument
     ) throws -> Result
     where Signature == @MainActor (repeat each Argument) throws(Failure) -> Result {
-        guard case .synchronous(let storage, let prepared) = try call.resolved() else {
-            preconditionFailure("A synchronous closure has a synchronous call plan.")
-        }
-        return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
-            repeat each values
-        )
+        let (storage, prepared) = try call.resolvedSynchronous()
+        return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
     /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
@@ -249,14 +232,9 @@ public struct NativeSwiftClosure<Signature> {
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
     ) throws -> Output
     where Signature == (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue {
-        guard case .synchronous(let storage, let prepared) = try call.resolved() else {
-            preconditionFailure("A synchronous closure has a synchronous call plan.")
-        }
+        let (storage, prepared) = try call.resolvedSynchronous()
         return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
+            closure: storage,
             repeat each values,
             withResult: body
         )
@@ -268,14 +246,9 @@ public struct NativeSwiftClosure<Signature> {
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
     ) throws -> Output
     where Signature == @Sendable (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue {
-        guard case .synchronous(let storage, let prepared) = try call.resolved() else {
-            preconditionFailure("A synchronous closure has a synchronous call plan.")
-        }
+        let (storage, prepared) = try call.resolvedSynchronous()
         return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
+            closure: storage,
             repeat each values,
             withResult: body
         )
@@ -288,14 +261,9 @@ public struct NativeSwiftClosure<Signature> {
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
     ) throws -> Output
     where Signature == @MainActor (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue {
-        guard case .synchronous(let storage, let prepared) = try call.resolved() else {
-            preconditionFailure("A synchronous closure has a synchronous call plan.")
-        }
+        let (storage, prepared) = try call.resolvedSynchronous()
         return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
+            closure: storage,
             repeat each values,
             withResult: body
         )
@@ -365,15 +333,6 @@ extension NativeSwiftClosure: SwiftClosureValue {
             errorPlan: generic == nil ? signature.makeErrorPlan() : generic?.errorPlan,
             closure: generic
         )
-        let interface: RuntimeSwiftCallInterface
-        if let generic {
-            guard case .synchronous(let original) = generic.transport else {
-                preconditionFailure("The prepared closure effects must agree.")
-            }
-            interface = original
-        } else {
-            interface = prepared.interface
-        }
         let nativeImplementation = try function.map { bits in
             guard
                 let entry = ABIAuthenticateSwiftClosureFunction(
@@ -407,44 +366,12 @@ extension NativeSwiftClosure: SwiftClosureValue {
                 // implementation images alive until the final native copy is destroyed.
                 let callback = SwiftClosureContext(
                     entry: forwardingEntry,
-                    body: SwiftThrowingClosureBody(
-                        retainingCode: original.codeOwner,
-                        codeLifetime: original.codeLifetime,
-                        initializeResult: swiftResultInitializer(
-                            nativeMetadata: generic?.nativeResult ?? signature.result,
-                            generic: generic?.result
-                        )
-                    ) { arguments, result, failure in
-                        var didThrow = false
-                        func invoke(_ arguments: UnsafePointer<UnsafeMutableRawPointer?>?) -> Bool {
-                            if prepared.errorPlan != nil {
-                                return ABIUnsafeInvokeSwiftThrowingCallInterface(
-                                    interface.handle,
-                                    original.implementation.function,
-                                    result,
-                                    arguments,
-                                    original.value.context,
-                                    failure,
-                                    &didThrow,
-                                    nil
-                                )
-                            }
-                            return ABIUnsafeInvokeSwiftCallInterface(
-                                interface.handle,
-                                original.implementation.function,
-                                result,
-                                arguments,
-                                original.value.context,
-                                nil
-                            )
-                        }
-                        let succeeded = invoke(arguments)
-                        precondition(
-                            succeeded,
-                            "The prepared Swift closure forwarding call must be valid."
-                        )
-                        return didThrow
-                    }
+                    forwarding: original,
+                    using: prepared.interface,
+                    initializeResult: swiftResultInitializer(
+                        nativeMetadata: generic?.nativeResult ?? signature.result,
+                        generic: generic?.result
+                    )
                 )
                 return Self(
                     call: .synchronous(
@@ -602,7 +529,6 @@ extension NativeSwiftClosure {
                     generic: plan.result
                 )
             ) { arguments, output, error in
-                var didThrow = false
                 let convertedResult =
                     prepared.closure == nil ? plan.makeCallbackResultStorage() : nil
                 let hostOutput = convertedResult?.address ?? output
@@ -610,47 +536,30 @@ extension NativeSwiftClosure {
                 let unusedError = plan.errorPlan == nil ? prepared.errorPlan?.makeStorage() : nil
                 defer { withExtendedLifetime(unusedError) {} }
                 func invoke(_ arguments: UnsafePointer<UnsafeMutableRawPointer?>?) -> Bool {
-                    if prepared.errorPlan != nil {
-                        return ABIUnsafeInvokeSwiftThrowingCallInterface(
-                            prepared.interface.handle,
-                            original.implementation.function,
-                            hostOutput,
-                            arguments,
-                            original.value.context,
-                            error ?? unusedError?.address,
-                            &didThrow,
-                            nil
-                        )
-                    }
-                    return ABIUnsafeInvokeSwiftCallInterface(
-                        prepared.interface.handle,
+                    unsafe prepared.interface.forwardClosure(
                         original.implementation.function,
-                        hostOutput,
-                        arguments,
-                        original.value.context,
-                        nil
+                        context: original.value.context,
+                        arguments: arguments,
+                        result: hostOutput,
+                        error: error ?? unusedError?.address
                     )
                 }
                 let decoded = prepared.closure == nil ? plan.decodeArguments(arguments) : nil
                 let native = prepared.closure.map {
                     $0.parameters.encode(plan.parameters.unpack(arguments))
                 }
-                let success: Bool
+                let didThrow: Bool
                 if let native {
-                    success = withExtendedLifetime(native) {
+                    didThrow = withExtendedLifetime(native) {
                         native.addresses.withUnsafeBufferPointer { invoke($0.baseAddress) }
                     }
                 } else if let decoded {
-                    success = withExtendedLifetime(decoded) {
+                    didThrow = withExtendedLifetime(decoded) {
                         decoded.addresses.withUnsafeBufferPointer { invoke($0.baseAddress) }
                     }
                 } else {
-                    success = invoke(arguments)
+                    didThrow = invoke(arguments)
                 }
-                precondition(
-                    success,
-                    "A prepared closure reabstraction must have a valid call frame."
-                )
                 native?.finishInvocation()
                 return didThrow
                     || plan.encodeCallbackResult(convertedResult, to: output, errorOutput: error)

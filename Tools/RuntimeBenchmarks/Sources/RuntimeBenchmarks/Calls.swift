@@ -124,6 +124,19 @@ struct Benchmark {
         try measure("Swift prepared Hashable generic", n: iterations, delta: 0) {
             try unsafe constrained.unsafeInvoke($0)
         }
+        let makeAdder = try await runtime.resolve(
+            .swift(
+                .function(
+                    "BenchmarkSwiftProvider.makeAdder(_:)",
+                    as: ((Int64) -> NativeSwiftClosure<(Int64) -> Int64>).self
+                )
+            ),
+            in: source
+        )
+        let adder = try unsafe makeAdder.unsafeInvoke(7)
+        try measure("Swift prepared closure", n: iterations) {
+            try unsafe adder.unsafeInvoke($0)
+        }
         let c = try runtime.resolveAndWait(
             .c(.function("ABIPerfCAdd", as: ((Int32, Int32) -> Int32).self))
         )

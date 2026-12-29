@@ -101,6 +101,14 @@ public final class SwiftABIObject {
     init(_ value: Int) { self.value = value }
 }
 @inline(never) public func swiftABIObject(_ value: SwiftABIObject?) -> SwiftABIObject? { value }
+@inline(never) public func swiftABISelectObject(
+    _ present: Bool,
+    _ value: SwiftABIObject
+)
+    -> SwiftABIObject?
+{
+    present ? value : nil
+}
 @inline(never) public func swiftABICreateObject(_ value: Int) -> SwiftABIObject { .init(value) }
 
 @frozen public struct SwiftABIFour: BitwiseCopyable {
@@ -594,6 +602,28 @@ struct SwiftFunctionInvocationTests {
             returned = nil
             #expect(observed == nil)
             #expect(try unsafe echo.unsafeInvoke(nil) == nil)
+            let select = try await runtime.resolve(
+                .swift(
+                    .function(
+                        "ABIBridgeTests.swiftABISelectObject(Swift.Bool, ABIBridgeTests.SwiftABIObject) -> Swift.Optional<ABIBridgeTests.SwiftABIObject>",
+                        as: ((Bool, SwiftABIObject) -> SwiftABIObject).self
+                    )
+                )
+            )
+            weak var borrowed: SwiftABIObject?
+            do {
+                let value = SwiftABIObject(42)
+                borrowed = value
+                #expect(try unsafe select.unsafeInvoke(true, value) === value)
+                #expect(
+                    throws: ABIInvocationError.unexpectedNilResult(
+                        expected: String(reflecting: SwiftABIObject.self)
+                    )
+                ) {
+                    try unsafe select.unsafeInvoke(false, value)
+                }
+            }
+            #expect(borrowed == nil)
             let create = try await runtime.resolve(
                 .swift(
                     .function(

@@ -9,12 +9,11 @@ struct SwiftGenericParameters: Sendable {
     }
     let arguments: [SwiftGenericArgument]
     let groups: [Group]
-    let hasPacks: Bool
+    let needsEncoding: Bool
     private let expandsTuples: Bool
     var usesStorageConvention: Bool { !expandsTuples }
-    private var addressed: [Int: RuntimeValueType] = [:]
+    private let addressed: [Int: RuntimeValueType]
     private let constants: [SwiftValueConstants]
-    var needsEncoding: Bool { hasPacks || arguments.contains { Self.expandedTuple($0) != nil } || constants.contains { !$0.isEmpty } }
 
     private func expandedTuple(_ argument: SwiftGenericArgument) -> SwiftTupleValuePlan? {
         expandsTuples ? Self.expandedTuple(argument) : nil
@@ -50,20 +49,35 @@ struct SwiftGenericParameters: Sendable {
             }
             for index in types.keys { arguments[index] = try storage(arguments[index]) }
         }
-        var result = Self(arguments: arguments, groups: groups, hasPacks: hasPacks,
-                          constants: constants, expandsTuples: expandsTuples)
-        result.addressed = types
-        return result
+        return Self(
+            arguments: arguments,
+            groups: groups,
+            constants: constants,
+            expandsTuples: expandsTuples,
+            addressed: types
+        )
     }
 
     func usingStorageConvention() -> Self {
-        Self(arguments: arguments, groups: groups, hasPacks: hasPacks, constants: constants, expandsTuples: false)
+        Self(arguments: arguments, groups: groups, constants: constants, expandsTuples: false)
     }
 
-    private init(arguments: [SwiftGenericArgument], groups: [Group], hasPacks: Bool,
-                 constants: [SwiftValueConstants], expandsTuples: Bool) {
-        self.arguments = arguments; self.groups = groups; self.hasPacks = hasPacks
-        self.constants = constants; self.expandsTuples = expandsTuples
+    private init(
+        arguments: [SwiftGenericArgument],
+        groups: [Group],
+        constants: [SwiftValueConstants],
+        expandsTuples: Bool,
+        addressed: [Int: RuntimeValueType] = [:]
+    ) {
+        self.arguments = arguments
+        self.groups = groups
+        self.constants = constants
+        self.expandsTuples = expandsTuples
+        self.addressed = addressed
+        needsEncoding =
+            groups.contains { if case .pack = $0 { true } else { false } }
+            || arguments.contains { Self.expandedTuple($0) != nil }
+            || constants.contains { !$0.isEmpty }
     }
 
     static func expandedTuple(_ argument: SwiftGenericArgument) -> SwiftTupleValuePlan? {
@@ -137,7 +151,6 @@ struct SwiftGenericParameters: Sendable {
         var arguments: [SwiftGenericArgument] = []
         var groups: [Group] = []
         var index = 0
-        var hasPacks = false
         for parameter in formal {
             if case .pack(let pattern, let shape) = parameter {
                 let count = try binding.packCount(in: shape ?? pattern)
@@ -158,7 +171,6 @@ struct SwiftGenericParameters: Sendable {
                         )
                     )
                 )
-                hasPacks = true
                 index += count
             } else {
                 guard index < actual.count else { throw Self.mismatch(actual.count) }
@@ -170,19 +182,16 @@ struct SwiftGenericParameters: Sendable {
             }
         }
         guard index == actual.count else { throw Self.mismatch(actual.count) }
-        self.arguments = arguments
-        self.groups = groups
-        self.hasPacks = hasPacks
-        expandsTuples = true
-        constants = zip(actual, arguments).map { Self.constants(for: $0, argument: $1) }
+        self.init(actual: actual, arguments: arguments, groups: groups)
     }
 
     init(actual: [Any.Type], arguments: [SwiftGenericArgument], groups: [Group]? = nil) {
-        self.arguments = arguments
-        self.groups = groups ?? actual.indices.map { .value($0) }
-        expandsTuples = true
-        hasPacks = self.groups.contains { if case .pack = $0 { true } else { false } }
-        constants = zip(actual, arguments).map { Self.constants(for: $0, argument: $1) }
+        self.init(
+            arguments: arguments,
+            groups: groups ?? actual.indices.map { .value($0) },
+            constants: zip(actual, arguments).map { Self.constants(for: $0, argument: $1) },
+            expandsTuples: true
+        )
     }
 
     private static func mismatch(_ count: Int) -> ABIResolutionError {

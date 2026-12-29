@@ -177,14 +177,10 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         _ values: repeat each Argument
     ) throws -> Result
     where Signature == (repeat each Argument) throws(Failure) -> Result {
-        guard case .synchronous(let call) = call else {
-            preconditionFailure("A synchronous signature has a synchronous call plan.")
-        }
-        return try unsafe call.unsafeInvoke(
+        try unsafe call.synchronousCall.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values
         )
     }
@@ -193,14 +189,10 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         _ values: repeat each Argument
     ) throws -> Result
     where Signature == @Sendable (repeat each Argument) throws(Failure) -> Result {
-        guard case .synchronous(let call) = call else {
-            preconditionFailure("A synchronous signature has a synchronous call plan.")
-        }
-        return try unsafe call.unsafeInvoke(
+        try unsafe call.synchronousCall.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values
         )
     }
@@ -265,14 +257,10 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         withResult body: (NativeSwiftBorrowedValue) throws -> Output
     ) throws -> Output
     where Signature == (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue {
-        guard case .synchronous(let call) = call else {
-            preconditionFailure("A synchronous signature has a synchronous call plan.")
-        }
-        return try unsafe call.unsafeInvoke(
+        try unsafe call.synchronousCall.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values,
             withResult: body
         )
@@ -285,14 +273,10 @@ public struct NativeSwiftFunction<Signature>: Sendable {
     ) throws -> Output
     where Signature == @Sendable (repeat each Argument) throws(Failure) -> NativeSwiftBorrowedValue
     {
-        guard case .synchronous(let call) = call else {
-            preconditionFailure("A synchronous signature has a synchronous call plan.")
-        }
-        return try unsafe call.unsafeInvoke(
+        try unsafe call.synchronousCall.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values,
             withResult: body
         )

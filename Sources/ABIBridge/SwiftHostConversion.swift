@@ -12,7 +12,7 @@ struct SwiftHostConversion: Sendable {
     indirect enum Kind: Sendable {
         /// The host value is the native value: the native type itself, an
         /// `ABIBridgeSwiftValue`, a C value, or a class reference.
-        case identity
+        case identity(Identity)
         /// An `ABIBridgeValue` adapter, which passes its C representation.
         case adapter
         /// A runtime value handle, or its Optional or collection projection.
@@ -85,20 +85,6 @@ struct SwiftHostConversion: Sendable {
     }
 
     // MARK: Plans
-
-    var isPlainScalar: Bool {
-        guard case .identity = kind else { return false }
-        if schema.kind == .scalar { return true }
-        // Generic and closure plans can describe a numeric scalar by its
-        // physical layout. Check the concrete host type in that case.
-        guard schema.kind == .addressOnly || schema.kind == .loadable else { return false }
-        func isScalar<Value>(_: Value.Type) -> Bool {
-            (CValueCodec<Value>.isScalar || Value.self == Bool.self)
-                && schema.type.size == MemoryLayout<Value>.size
-                && schema.type.alignment == MemoryLayout<Value>.alignment
-        }
-        return _openExistential(host, do: isScalar)
-    }
 
     var tuple: SwiftTupleValuePlan? {
         switch kind {
@@ -475,6 +461,50 @@ extension SwiftHostConversion {
 // MARK: - Kinds
 
 extension SwiftHostConversion {
+    /// Temporary call buffers and owned storage share the layout and
+    /// result preparation for values that use their native representation.
+    struct Identity: Sendable {
+        let layout: (size: Int, alignment: Int)
+        private let requiredType: Any.Type?
+        fileprivate let constants: SwiftValueConstants
+        fileprivate let booleans: [Int]
+
+        fileprivate init<Value>(_ type: Value.Type, schema: SwiftValueSchema) {
+            layout = (
+                max(MemoryLayout<Value>.stride, schema.type.size),
+                max(MemoryLayout<Value>.alignment, schema.type.alignment)
+            )
+            let requiresValue =
+                !(type is any NativeOptionalValue.Type)
+                && (type is AnyClass || type == AnyObject.self
+                    || type is any NativePointerValue.Type)
+            requiredType = requiresValue ? type : nil
+            constants = SwiftValueConstants(type)
+            booleans = booleanOffsets(in: type)
+        }
+
+        fileprivate func validate(at address: UnsafeRawPointer) throws {
+            if let requiredType, address.load(as: UnsafeRawPointer?.self) == nil {
+                throw ABIInvocationError.unexpectedNilResult(
+                    expected: String(reflecting: requiredType)
+                )
+            }
+        }
+
+        typealias ResultPreparation = @Sendable (UnsafeMutableRawPointer) throws -> Void
+
+        var resultPreparation: ResultPreparation? {
+            guard requiredType != nil || !constants.isEmpty || !booleans.isEmpty else { return nil }
+            return prepareResult
+        }
+
+        fileprivate func prepareResult(at address: UnsafeMutableRawPointer) throws {
+            try validate(at: address)
+            constants.initialize(at: address)
+            normalizeBooleans(at: address, offsets: booleans)
+        }
+    }
+
     /// The host value of `Value` is its native value, stored as `schema`.
     ///
     /// - Parameter restoresConstants: Whether a callback input restores the
@@ -485,16 +515,10 @@ extension SwiftHostConversion {
         schema: SwiftValueSchema,
         restoresConstants: Bool
     ) -> Self {
-        let base = (Value.self as? any NativeOptionalValue.Type)?.wrappedType ?? Value.self
-        // A nonoptional reference or pointer has no nil value.
-        let requiresValue =
-            !(Value.self is any NativeOptionalValue.Type)
-            && (base is AnyClass || base == AnyObject.self || base is any NativePointerValue.Type)
-        let constants = SwiftValueConstants(Value.self)
-        let inputConstants = SwiftValueConstants(restoresConstants ? Value.self : Void.self)
-        let booleans = booleanOffsets(in: Value.self)
-        let size = max(MemoryLayout<Value>.stride, schema.type.size)
-        let alignment = max(MemoryLayout<Value>.alignment, schema.type.alignment)
+        let identity = Identity(Value.self, schema: schema)
+        let inputConstants = restoresConstants ? identity.constants : SwiftValueConstants(Void.self)
+        let booleans = identity.booleans
+        let (size, alignment) = identity.layout
         @Sendable func encode(_ value: UnsafeRawPointer) -> NativeValueStorage {
             if Value.self == Void.self { return NativeValueStorage(size: 0, alignment: 1) }
             let storage = NativeValueStorage(size: size, alignment: alignment)
@@ -503,7 +527,7 @@ extension SwiftHostConversion {
         }
         return Self(
             Value.self,
-            kind: .identity,
+            kind: .identity(identity),
             schema: schema,
             operations: Operations(
                 encode: { value, _, _, _ in encode(value) },
@@ -511,15 +535,9 @@ extension SwiftHostConversion {
                 encodeCopy: { value, _ in (encode(value), false) },
                 makeStorage: { NativeValueStorage(size: size, alignment: alignment) },
                 decode: { storage, _, _, output in
-                    if requiresValue, storage.address.load(as: UnsafeRawPointer?.self) == nil {
-                        throw ABIInvocationError.unexpectedNilResult(
-                            expected: String(reflecting: Value.self)
-                        )
-                    }
+                    try identity.prepareResult(at: storage.address)
                     // A Swift result is +1. Taking it avoids adding another
                     // retain or destroying bytes whose ownership has moved.
-                    constants.initialize(at: storage.address)
-                    normalizeBooleans(at: storage.address, offsets: booleans)
                     output.initializeMemory(
                         as: Value.self,
                         repeating: storage.take(as: Value.self),
@@ -551,13 +569,11 @@ extension SwiftHostConversion {
                 },
                 validateOwnedResult: {},
                 copyNative: { source in
-                    if requiresValue, source.address.load(as: UnsafeRawPointer?.self) == nil {
-                        throw ABIInvocationError.unexpectedNilResult(
-                            expected: String(reflecting: Value.self)
-                        )
-                    }
+                    try identity.validate(at: source.address)
                     let storage = NativeValueStorage(size: size, alignment: alignment)
-                    storage.initialize(constants.load(from: source.address, as: Value.self))
+                    storage.initialize(
+                        identity.constants.load(from: source.address, as: Value.self)
+                    )
                     return storage
                 },
                 destroyNative: { $0.assumingMemoryBound(to: Value.self).deinitialize(count: 1) },
@@ -1214,32 +1230,49 @@ final class SwiftClosureConversion: Sendable {
 /// The native values one invocation passes: the storage of each argument,
 /// which arguments native code consumes, and the writebacks of inout
 /// arguments, which the invocation commits when it finishes.
-final class SwiftValueTransfer {
+struct SwiftValueTransfer {
     let storage: [NativeValueStorage]
-    private let consumes: [Bool]
+    private let consumedIndices: [Int]
 
-    init(storage: [NativeValueStorage], consumes: [Bool]) {
+    init(storage: [NativeValueStorage], consumedIndices: [Int]) {
         self.storage = storage
-        self.consumes = consumes
+        self.consumedIndices = consumedIndices
     }
 
     var addresses: [UnsafeMutableRawPointer?] { storage.map(\.address) }
 
-    /// The code lifetimes the arguments' native values need.
-    var codeLifetimes: [SwiftValueCodeLifetime] { storage.compactMap(\.codeLifetime) }
+    /// Connects the code dependencies that may pass between native values.
+    /// A call without any such values need not collect implementation images.
+    func connectCodeLifetimes(
+        trailingValue: NativeValueStorage?,
+        receiver: NativeValueStorage?,
+        result: NativeValueStorage,
+        generic: SwiftGenericCallPlan?,
+        images: @autoclosure () -> [NativeImage]
+    ) -> SwiftValueCodeLifetime? {
+        var lifetimes = storage.compactMap(\.codeLifetime)
+        if let lifetime = trailingValue?.codeLifetime { lifetimes.append(lifetime) }
+        if let lifetime = receiver?.codeLifetime { lifetimes.append(lifetime) }
+        if let lifetime = result.codeLifetime { lifetimes.append(lifetime) }
+        if let lifetime = SwiftValueCodeLifetime.current { lifetimes.append(lifetime) }
+        return SwiftValueCodeLifetime.connect(
+            lifetimes,
+            retaining: images() + (generic?.binding.images ?? [])
+                + (generic?.binding.typeOwners.flatMap(\.codeImages) ?? [])
+        )
+    }
 
     /// Gives up the values native code consumed, after it returns.
     func relinquishConsumed() {
-        for (value, consumes) in zip(storage, consumes) where consumes {
-            value.relinquishValue()
-        }
+        for index in consumedIndices { storage[index].relinquishValue() }
     }
 
     /// Destroys the copies that consumed arguments transferred, once a hook
     /// has passed them on.
     func finishCopiedTransfers() {
-        for (value, consumes) in zip(storage, consumes)
-        where consumes && value.transfersOwnership {
+        for index in consumedIndices {
+            let value = storage[index]
+            guard value.transfersOwnership else { continue }
             guard let destroy = value.destroyTransferredCopy else { continue }
             destroy()
             value.relinquishValue()
@@ -1252,7 +1285,7 @@ final class SwiftValueTransfer {
         _ outcome: consuming Swift.Result<Output, any Error>
     ) throws -> Output {
         try finishSwiftInvocation(outcome) {
-            let commits = try storage.compactMap(\.prepareWriteback).map { try $0() }
+            let commits = try storage.compactMap { try $0.prepareWriteback?() }
             for commit in commits { commit() }
         }
     }
