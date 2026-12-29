@@ -36,23 +36,16 @@ class PlatformCoverageTests(unittest.TestCase):
             cwd=self.repo, capture_output=True, text=True, check=True,
         ).stdout.strip()
 
-    def mutations(self, profile, *revisions):
-        output = self.coverage('--mutations', profile, *revisions)
-        return json.loads(output.removeprefix('matrix='))
-
-    def test_mutations_select_only_changed_sources_linked_by_each_scheme(self):
+    def test_mutation_dispatch_selects_swift_sources_linked_by_the_requested_scheme(self):
         runtime = 'Sources/ABIBridgeRuntime/Lookup/Name With Spaces.swift'
         api = 'Sources/ABIBridge/API.swift'
         view = 'Sources/ABIBridgeSwiftUI/View.swift'
-        base = self.tree({view: 'view', 'Sources/ABIBridge/Deleted.swift': 'old'})
-        head = self.tree({view: 'view', api: 'api', runtime: 'runtime', 'Tests/Test.swift': 'test'})
-        self.assertEqual(self.mutations('', base, head), [
-            {'profile': 'runtime', 'files': [runtime]},
-            {'profile': 'api', 'files': [api, runtime]},
-        ])
-        self.assertEqual(self.mutations('', head, head), [])
-        self.assertEqual(self.mutations('swiftui'), [{'profile': 'swiftui', 'files': [view]}])
-        self.assertEqual([job['profile'] for job in self.mutations('')], ['runtime', 'api', 'swiftui'])
+        self.tree({view: 'view', api: 'api', runtime: 'runtime', 'Tests/Test.swift': 'test',
+                   'Sources/ABIBridge/Guide.md': 'guide'})
+        for profile, files in [('runtime', [runtime]), ('api', [api, runtime]), ('swiftui', [view])]:
+            with self.subTest(profile=profile):
+                output = self.coverage('--mutations', profile)
+                self.assertEqual(json.loads(output.removeprefix('files=')), files)
 
     def test_docs_and_host_tests_only_use_macos(self):
         base = self.tree({'README.md': 'guide'})

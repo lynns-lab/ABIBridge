@@ -1,9 +1,7 @@
 name: Swift mutation testing
-run-name: ${{ inputs.scope == 'idle' && format('Idle mutations ({0})', inputs.profile) || github.event.pull_request.title || 'Swift mutation testing' }}
+run-name: ${{ inputs.scope == 'idle' && format('Idle mutations ({0})', inputs.profile) || 'Swift mutation testing' }}
 
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       profile:
@@ -18,17 +16,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mutations-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 defaults:
   run:
     shell: bash
 
 jobs:
   select:
-    name: Select mutation suites
+    name: Select mutation sources
     runs-on: >-
       ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'ubuntu-24.04' }}
@@ -37,27 +31,21 @@ jobs:
       actions: read
       contents: read
     outputs:
-      matrix: ${{ steps.selection.outputs.matrix }}
+      files: ${{ steps.selection.outputs.files }}
       shard: ${{ steps.daily.outputs.shard }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
-      - name: Select affected profiles and sources
+      - name: Select Swift sources for the requested profile
         id: selection
         env:
           PROFILE: ${{ inputs.profile }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            # The event's base can predate the first parent of the checked-out merge.
-            set -- HEAD^ HEAD
-          fi
-          python3 .github/scripts/select-suites.py --mutations "$PROFILE" "$@" >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/select-suites.py --mutations "$PROFILE" >> "$GITHUB_OUTPUT"
       - name: Select the shard for the original run date
         id: daily
-        if: github.event_name != 'pull_request' && inputs.scope == ''
+        if: inputs.scope == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -70,26 +58,20 @@ jobs:
   mutations:
     needs: select
     concurrency:
-      group: >-
-        mutations-${{ matrix.profile }}-${{ (github.event_name == 'schedule' || inputs.scope == 'idle') &&
-        github.ref || github.run_id }}
+      group: mutations-${{ inputs.profile }}-${{ inputs.scope == 'idle' && github.ref || github.run_id }}
       queue: max
     permissions:
       actions: read
       contents: read
     env:
-      PROFILE: ${{ matrix.profile }}
-      FILES: ${{ toJSON(matrix.files) }}
-    if: needs.select.outputs.matrix != '[]'
-    name: Mutation report (${{ matrix.profile }})
+      PROFILE: ${{ inputs.profile }}
+      FILES: ${{ needs.select.outputs.files }}
+    if: needs.select.outputs.files != '[]'
+    name: Mutation report (${{ inputs.profile }})
     runs-on: >-
       ${{ github.repository_id == '1381272969' && github.repository_owner_id == '350999201' &&
           'xcode-runnerkit-public' || 'xcode-27' }}
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.select.outputs.matrix) }}
     steps:
       - *checkout
       - name: Select Xcode
@@ -120,8 +102,6 @@ jobs:
             budget=20m
             selection=()
             while IFS= read -r -d '' arg; do selection+=("$arg"); done < "$RUNNER_TEMP/selection"
-          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            selection=(--since HEAD^)
           elif [[ "$SCOPE" == *::* ]]; then
             selection=(--only "$SCOPE")
           else
@@ -145,6 +125,6 @@ jobs:
         if: always() && steps.resume.outputs.superseded != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: mutations-${{ matrix.profile }}-${{ github.run_attempt }}
+          name: mutations-${{ inputs.profile }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/reports
           if-no-files-found: warn
