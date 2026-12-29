@@ -103,6 +103,22 @@ struct SwiftOptionalValueTests {
         }
         #expect(next == 2)
         #expect(try unsafe advance.unsafeInvoke(nil) == nil)
+        let required = try await runtime.resolve(
+            .swift(
+                .function(
+                    advance.symbol.declaration.name,
+                    as: ((UnsafePointer<Int64>?) -> UnsafePointer<Int64>).self
+                )
+            ),
+            in: .image(advance.symbol.image)
+        )
+        #expect(
+            throws: ABIInvocationError.unexpectedNilResult(
+                expected: String(reflecting: UnsafePointer<Int64>.self)
+            )
+        ) {
+            try unsafe required.unsafeInvoke(nil)
+        }
         let describe = try await runtime.resolve(
             .swift(
                 .function(

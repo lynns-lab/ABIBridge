@@ -183,8 +183,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         return try unsafe call.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values
         )
     }
@@ -199,8 +198,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         return try unsafe call.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values
         )
     }
@@ -271,8 +269,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         return try unsafe call.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values,
             withResult: body
         )
@@ -291,8 +288,7 @@ public struct NativeSwiftFunction<Signature>: Sendable {
         return try unsafe call.unsafeInvoke(
             entry: entry,
             context: UnsafeRawPointer(bitPattern: context),
-            retaining: (entry.symbol, typeOwner),
-            retainingCode: typeOwner?.image,
+            typeOwner: typeOwner,
             repeat each values,
             withResult: body
         )

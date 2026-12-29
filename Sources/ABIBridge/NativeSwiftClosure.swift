@@ -201,13 +201,7 @@ public struct NativeSwiftClosure<Signature> {
         guard case .synchronous(let storage, let prepared) = try call.resolved() else {
             preconditionFailure("A synchronous closure has a synchronous call plan.")
         }
-        return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
-            repeat each values
-        )
+        return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
 
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
@@ -217,13 +211,7 @@ public struct NativeSwiftClosure<Signature> {
         guard case .synchronous(let storage, let prepared) = try call.resolved() else {
             preconditionFailure("A synchronous closure has a synchronous call plan.")
         }
-        return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
-            repeat each values
-        )
+        return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
 
     /// Calls a MainActor-isolated native closure while preserving its isolation.
@@ -235,13 +223,7 @@ public struct NativeSwiftClosure<Signature> {
         guard case .synchronous(let storage, let prepared) = try call.resolved() else {
             preconditionFailure("A synchronous closure has a synchronous call plan.")
         }
-        return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
-            repeat each values
-        )
+        return try unsafe prepared.unsafeInvoke(closure: storage, repeat each values)
     }
     /// Uses the native result while its return storage and input lifetimes remain active. The borrowed view expires and the native result is destroyed before writeback.
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
@@ -253,10 +235,7 @@ public struct NativeSwiftClosure<Signature> {
             preconditionFailure("A synchronous closure has a synchronous call plan.")
         }
         return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
+            closure: storage,
             repeat each values,
             withResult: body
         )
@@ -272,10 +251,7 @@ public struct NativeSwiftClosure<Signature> {
             preconditionFailure("A synchronous closure has a synchronous call plan.")
         }
         return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
+            closure: storage,
             repeat each values,
             withResult: body
         )
@@ -292,10 +268,7 @@ public struct NativeSwiftClosure<Signature> {
             preconditionFailure("A synchronous closure has a synchronous call plan.")
         }
         return try unsafe prepared.unsafeInvoke(
-            function: storage.implementation.function,
-            context: storage.value.context.map { UnsafeRawPointer($0) },
-            retaining: storage,
-            retainingCode: storage.codeOwner,
+            closure: storage,
             repeat each values,
             withResult: body
         )
