@@ -1426,6 +1426,9 @@ extern "C" SwiftAsyncTransfer *ABIPrepareSwiftAsyncCallback(
         actor = call.isolation[0]; witness = call.isolation[1];
         invocation->caller = reinterpret_cast<SwiftAsyncHeader *>(bridge);
         bridge = static_cast<SwiftAsyncCallbackContext *>(swift_task_alloc(sizeof(SwiftAsyncCallbackContext)));
+        // Backtraces walk through this frame even though completion resumes
+        // the original caller directly.
+        bridge->header = *invocation->caller;
     } else {
     // The native caller's async argument borrows end at completion, not at this
     // entry prologue. Preserve indirect addresses through the suspended body.

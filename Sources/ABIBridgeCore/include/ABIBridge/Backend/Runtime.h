@@ -18,6 +18,10 @@ ABIImageLease *ABIOpenLoadedImage(uint64_t generation, ABIResolutionFailure **er
 ABIImageInfo ABIImageLeaseGetInfo(const ABIImageLease *lease);
 bool ABIImageIsInSharedCache(const char *path);
 
+/// Checks a revision from a previously acquired image list without copying a snapshot.
+/// Returns false if the catalog changed or is busy.
+bool ABIImageCatalogHasRevision(uint64_t revision);
+
 #ifdef __cplusplus
 }
 #endif

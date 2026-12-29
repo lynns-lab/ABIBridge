@@ -199,7 +199,9 @@ Lookup checks the native conformance before invocation and retains the protocol 
 
 ## Await type and member preparation
 
-Use `resolve` for asynchronous lookup or `resolveAndWait` to wait on the calling thread. Both work on types and objects. Use the same methods on ``ABIRuntime`` for `.swift(.type(...))` requests. Asynchronous lookup moves search, metadata resolution, and call preparation to a worker. Both forms reuse completed resolutions and call layouts.
+Use `resolve` for asynchronous lookup or `resolveAndWait` to wait on the calling thread. Both work on types and objects. Use the same methods on ``ABIRuntime`` for `.swift(.type(...))` requests.
+
+Both forms reuse completed resolutions and call layouts. If the runtime can confirm a cached result immediately, `resolve` can return without suspending the caller. Search, metadata discovery, and call preparation run on a worker. Loading or unloading an image, or replacing a method in a class’s dispatch table, can require another lookup.
 
 Use async resolution on `MainActor` without an earlier `prepare` call:
 

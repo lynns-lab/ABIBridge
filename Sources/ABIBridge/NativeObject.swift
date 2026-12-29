@@ -165,8 +165,8 @@ public final class NativeObject {
 
     /// Resolves a Swift instance member asynchronously and binds it to this object.
     ///
-    /// Lookup and preparation run on a worker. The receiver and bound handle
-    /// stay in the caller's isolation domain. Lookup doesn't invoke the member.
+    /// Search and preparation run on a worker when needed. The receiver and
+    /// bound handle stay in the caller's isolation domain. Lookup doesn't invoke the member.
     ///
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable method bound to this object.
@@ -175,8 +175,13 @@ public final class NativeObject {
         _ request: NativeRequest<NativeSwiftInstanceMemberRequest<Signature>>
     ) async throws -> NativeBoundSwiftMethod<Signature> {
         let objectType: AnyClass = Swift.type(of: receiver!)
-        let method = try await runtime.prepare { runtime in
-            try Self.swiftType(for: objectType, in: runtime).resolveAndWait(request)
+        let method: NativeSwiftMethod<Signature>
+        if let type = runtime.cachedSwiftType(for: objectType) {
+            method = try await type.resolve(request)
+        } else {
+            method = try await runtime.prepare { runtime in
+                try Self.swiftType(for: objectType, in: runtime).resolveAndWait(request)
+            }
         }
         return NativeBoundSwiftMethod(method: method, receiver: receiver!)
     }
@@ -208,6 +213,9 @@ public final class NativeObject {
         _ request: NativeRequest<NativeSwiftTypeMemberRequest<Signature>>
     ) async throws -> NativeSwiftFunction<Signature> {
         let objectType: AnyClass = Swift.type(of: receiver!)
+        if let type = runtime.cachedSwiftType(for: objectType) {
+            return try await type.resolve(request)
+        }
         return try await runtime.prepare { runtime in
             try Self.swiftType(for: objectType, in: runtime).resolveAndWait(request)
         }

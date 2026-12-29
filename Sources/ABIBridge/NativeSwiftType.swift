@@ -8,11 +8,21 @@ import Synchronization
 enum SwiftTypeCacheKey: Hashable, Sendable {
     case declaration(
         name: NativeSymbolSpelling,
-        image: NativeImageIdentity,
+        imageGeneration: UInt64,
         representation: ObjectIdentifier?,
         arguments: [NativeSwiftGenericArgument.Identity]
     )
-    case metadata(ObjectIdentifier, image: NativeImageIdentity)
+    // An image-defined class identifies its load while the cached type retains that image.
+    case metadata(ObjectIdentifier)
+
+    init(_ declaration: NativeSwiftTypeRequest, in image: NativeImage) {
+        self = .declaration(
+            name: NativeSymbolSpelling(declaration.name),
+            imageGeneration: image.identity.loadGeneration,
+            representation: declaration.representation.map(ObjectIdentifier.init),
+            arguments: declaration.genericArguments.map(\.identity)
+        )
+    }
 }
 
 final class SwiftTypeCache: Sendable {
@@ -26,14 +36,17 @@ final class SwiftTypeCache: Sendable {
 
     func value(
         for key: SwiftTypeCacheKey,
-        retaining arguments: [NativeSwiftGenericArgument]? = nil
+        retaining arguments: [NativeSwiftGenericArgument]? = nil,
+        waitForLock: Bool = true
     ) -> NativeSwiftType? {
-        state.withLock { state in
-            guard let cached = state.types[key], retainsOwners(cached, of: arguments) else {
-                return nil
+        let cached =
+            if waitForLock {
+                state.withLock { $0.types[key] }
+            } else {
+                state.withLockIfAvailable { $0.types[key] } ?? nil
             }
-            return cached
-        }
+        guard let cached, retainsOwners(cached, of: arguments) else { return nil }
+        return cached
     }
 
     func insert(
@@ -1038,16 +1051,8 @@ public final class NativeSwiftType: Sendable, Hashable {
         _ request: NativeRequest<NativeSwiftInstanceMemberRequest<Signature>>
     ) throws -> NativeSwiftMethod<Signature> {
         let declaration = request.declaration
-        return try resolver.resolveSwift(
-            .instance(
-                ObjectIdentifier(Signature.self),
-                SwiftResolutionTypeKey(self),
-                SwiftResolutionMemberKey(declaration.member),
-                declaration.receiver
-            ),
-            request: request,
-            owner: self,
-            arguments: declaration.member.options.genericArguments,
+        return try resolution(for: request).resolveAndWait(
+            retaining: request,
             capturedSlot: { $0.entry.capturedSlot }
         ) {
             let member = try resolveMember(declaration.member, signature: Signature.self)
@@ -1067,8 +1072,8 @@ public final class NativeSwiftType: Sendable, Hashable {
 
     /// Resolves an instance member without blocking the caller's executor.
     ///
-    /// Lookup and preparation run on a worker. Receivers remain with the
-    /// caller, and lookup does not invoke the member.
+    /// A valid cached method can return immediately. Search and preparation
+    /// run on a worker. The receiver stays with the caller, and lookup does not invoke the member.
     ///
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable method with an explicit receiver.
@@ -1076,7 +1081,25 @@ public final class NativeSwiftType: Sendable, Hashable {
     public func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftInstanceMemberRequest<Signature>>
     ) async throws -> NativeSwiftMethod<Signature> {
-        try await NativePreparation.run { try self.resolveAndWait(request) }
+        if let cached = resolution(for: request).cached { return cached }
+        return try await NativePreparation.run { try self.resolveAndWait(request) }
+    }
+
+    private func resolution<Signature>(
+        for request: NativeRequest<NativeSwiftInstanceMemberRequest<Signature>>
+    ) -> SwiftResolution<NativeSwiftMethod<Signature>> {
+        let declaration = request.declaration
+        return SwiftResolution(
+            .instance(
+                ObjectIdentifier(Signature.self),
+                SwiftResolutionTypeKey(self),
+                SwiftResolutionMemberKey(declaration.member),
+                declaration.receiver
+            ),
+            resolver: resolver,
+            owner: self,
+            arguments: declaration.member.options.genericArguments
+        )
     }
 
     /// Resolves an initializer, or a static or class member, called on this
@@ -1100,15 +1123,8 @@ public final class NativeSwiftType: Sendable, Hashable {
         _ request: NativeRequest<NativeSwiftTypeMemberRequest<Signature>>
     ) throws -> NativeSwiftFunction<Signature> {
         let declaration = request.declaration
-        return try resolver.resolveSwift(
-            .typeMember(
-                ObjectIdentifier(Signature.self),
-                SwiftResolutionTypeKey(self),
-                SwiftResolutionMemberKey(declaration.member)
-            ),
-            request: request,
-            owner: self,
-            arguments: declaration.member.options.genericArguments,
+        return try resolution(for: request).resolveAndWait(
+            retaining: request,
             capturedSlot: { $0.entry.capturedSlot }
         ) {
             let member = try resolveMember(declaration.member, signature: Signature.self)
@@ -1132,8 +1148,8 @@ public final class NativeSwiftType: Sendable, Hashable {
     /// Resolves an initializer, or a static or class member, without blocking
     /// the caller's executor.
     ///
-    /// Lookup and preparation run on a worker; native invocation is a
-    /// separate operation.
+    /// A valid cached function can return immediately. Search and preparation
+    /// run on a worker. Native invocation is a separate operation.
     ///
     /// - Parameter request: The member and its lookup options.
     /// - Returns: A reusable function retaining this type and the member's
@@ -1142,7 +1158,24 @@ public final class NativeSwiftType: Sendable, Hashable {
     public func resolve<Signature>(
         _ request: NativeRequest<NativeSwiftTypeMemberRequest<Signature>>
     ) async throws -> NativeSwiftFunction<Signature> {
-        try await NativePreparation.run { try self.resolveAndWait(request) }
+        if let cached = resolution(for: request).cached { return cached }
+        return try await NativePreparation.run { try self.resolveAndWait(request) }
+    }
+
+    private func resolution<Signature>(
+        for request: NativeRequest<NativeSwiftTypeMemberRequest<Signature>>
+    ) -> SwiftResolution<NativeSwiftFunction<Signature>> {
+        let declaration = request.declaration
+        return SwiftResolution(
+            .typeMember(
+                ObjectIdentifier(Signature.self),
+                SwiftResolutionTypeKey(self),
+                SwiftResolutionMemberKey(declaration.member)
+            ),
+            resolver: resolver,
+            owner: self,
+            arguments: declaration.member.options.genericArguments
+        )
     }
 
     /// Selects the member that `request` names and prepares its call plan.
@@ -1205,11 +1238,15 @@ public final class NativeSwiftType: Sendable, Hashable {
 }
 
 extension ABIRuntime {
+    func cachedSwiftType(for objectType: AnyClass) -> NativeSwiftType? {
+        swiftTypeCache.value(for: .metadata(ObjectIdentifier(objectType)), waitForLock: false)
+    }
+
     func swiftType(for objectType: AnyClass) throws -> NativeSwiftType {
         let revision = swiftTypeCache.revision
-        let (runtimeName, image) = try swiftTypeImage(for: objectType)
-        let key = SwiftTypeCacheKey.metadata(ObjectIdentifier(objectType), image: image.identity)
+        let key = SwiftTypeCacheKey.metadata(ObjectIdentifier(objectType))
         if let cached = swiftTypeCache.value(for: key) { return cached }
+        let (runtimeName, image) = try swiftTypeImage(for: objectType)
         let type = try prepareSwiftType(
             for: objectType,
             in: image,
@@ -1270,9 +1307,9 @@ extension ABIRuntime {
         loading: ImageLoadingPolicy = .ifNeeded
     ) throws -> NativeSwiftType {
         let specification = request.declaration
-        let prepare = {
-            let revision = self.swiftTypeCache.revision
-            let descriptor = try self.resolver.runtime.resolve(
+        func prepare() throws -> NativeSwiftType {
+            let revision = swiftTypeCache.revision
+            let descriptor = try resolver.runtime.resolve(
                 .init(
                     name: "nominal type descriptor for " + specification.name,
                     language: .swift,
@@ -1281,26 +1318,10 @@ extension ABIRuntime {
                 in: scope,
                 loading: loading
             )
-            return try self.makeSwiftType(
-                named: specification.name,
-                descriptor: descriptor,
-                representation: specification.representation,
-                genericArguments: specification.genericArguments,
-                revision: revision
-            )
+            return try makeSwiftType(specification, descriptor: descriptor, revision: revision)
         }
         guard scope == .automatic else { return try prepare() }
-        return try resolver.resolveSwift(
-            .nominalType(
-                NativeSymbolSpelling(specification.name),
-                specification.representation.map(ObjectIdentifier.init),
-                specification.genericArguments.map(\.identity),
-                .automatic
-            ),
-            request: request,
-            arguments: specification.genericArguments,
-            prepare: prepare
-        )
+        return try typeResolution(for: request).resolveAndWait(retaining: request, prepare: prepare)
     }
 
     /// Resolves a Swift type without blocking the caller's executor.
@@ -1312,39 +1333,53 @@ extension ABIRuntime {
         in scope: ImageSelector = .automatic,
         loading: ImageLoadingPolicy = .ifNeeded
     ) async throws -> NativeSwiftType {
-        try await prepare { runtime in
-            try runtime.resolveAndWait(request, in: scope, loading: loading)
+        switch scope {
+        case .automatic:
+            if let cached = typeResolution(for: request).cached { return cached }
+        case .image(let image) where loading == .loadedOnly:
+            if let cached = swiftTypeCache.value(
+                for: SwiftTypeCacheKey(request.declaration, in: image),
+                retaining: request.declaration.genericArguments,
+                waitForLock: false
+            ) {
+                return cached
+            }
+        default: break
         }
+        return try await prepare { try $0.resolveAndWait(request, in: scope, loading: loading) }
+    }
+
+    private func typeResolution(
+        for request: NativeRequest<NativeSwiftTypeRequest>
+    ) -> SwiftResolution<NativeSwiftType> {
+        let specification = request.declaration
+        return SwiftResolution(
+            .nominalType(
+                NativeSymbolSpelling(specification.name),
+                specification.representation.map(ObjectIdentifier.init),
+                specification.genericArguments.map(\.identity),
+                .automatic
+            ),
+            resolver: resolver,
+            arguments: specification.genericArguments
+        )
     }
 
     private func makeSwiftType(
-        named name: String,
+        _ specification: NativeSwiftTypeRequest,
         descriptor: ResolvedSymbol,
-        representation: Any.Type?,
-        genericArguments: [NativeSwiftGenericArgument],
         revision: UInt64
     ) throws -> NativeSwiftType {
-        let key = SwiftTypeCacheKey.declaration(
-            name: NativeSymbolSpelling(name),
-            image: descriptor.image.identity,
-            representation: representation.map(ObjectIdentifier.init),
-            arguments: genericArguments.map(\.identity)
-        )
-        if let cached = swiftTypeCache.value(for: key, retaining: genericArguments) {
-            return cached
-        }
+        let key = SwiftTypeCacheKey(specification, in: descriptor.image)
+        let arguments = specification.genericArguments
+        if let cached = swiftTypeCache.value(for: key, retaining: arguments) { return cached }
         let type = try prepareSwiftType(
-            named: name,
+            named: specification.name,
             descriptor: descriptor,
-            representation: representation,
-            genericArguments: genericArguments
+            representation: specification.representation,
+            genericArguments: arguments
         )
-        return swiftTypeCache.insert(
-            type,
-            for: key,
-            revision: revision,
-            retaining: genericArguments
-        )
+        return swiftTypeCache.insert(type, for: key, revision: revision, retaining: arguments)
     }
 
     private func prepareSwiftType(

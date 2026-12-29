@@ -73,7 +73,7 @@ Requests are reusable values and are `Sendable` when their declaration is `Senda
 
 ## Await lookup and preparation
 
-`resolve` searches and prepares the call interface on a worker queue while the caller suspends. `resolveAndWait` performs that work synchronously and can block the caller, including inside an async function. Both reuse completed resolutions and prepared layouts, and share working symbol indexes while lookups are active.
+`resolve` can return a cached function without suspending when the runtime can verify it immediately. This applies to automatic lookup and to a retained image with `loading: .loadedOnly`. Image acquisition, search, and call preparation run on a worker. `resolveAndWait` performs that work synchronously and can block the caller, including inside an async function. Both share working symbol indexes while lookups are active.
 
 From `MainActor`, await `resolve` to keep lookup and preparation from blocking the actor:
 

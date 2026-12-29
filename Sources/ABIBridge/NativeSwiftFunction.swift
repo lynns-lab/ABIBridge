@@ -464,25 +464,20 @@ extension ABIRuntime {
         in scope: ImageSelector = .automatic,
         loading: ImageLoadingPolicy = .ifNeeded
     ) throws -> NativeSwiftFunction<Signature> {
-        if scope != .automatic {
-            return try resolveSwiftFunction(
-                request,
-                in: resolver.runtime.acquireImages(scope, loading: loading)
-            )
-        }
         let declaration = request.declaration
-        return try resolver.resolveSwift(
-            .function(
-                ObjectIdentifier(Signature.self),
-                NativeSymbolSpelling(declaration.name),
-                SwiftResolutionOptionsKey(declaration.options),
-                .automatic
-            ),
-            request: request,
-            arguments: declaration.options.genericArguments
-        ) {
+        let images =
+            scope == .automatic ? nil : try resolver.runtime.acquireImages(scope, loading: loading)
+        return try functionResolution(for: request, in: images).resolveAndWait(retaining: request) {
             try prepareSwiftFunction(declaration) {
-                try resolver.runtime.swiftDeclarationCandidates(
+                if let images {
+                    return try resolver.runtime.swiftDeclarationCandidates(
+                        $0,
+                        in: images,
+                        extensionsOnly: $1,
+                        includingSharedCache: $2
+                    )
+                }
+                return try resolver.runtime.swiftDeclarationCandidates(
                     $0,
                     in: .automatic,
                     loading: loading,
@@ -511,32 +506,30 @@ extension ABIRuntime {
         in scope: ImageSelector = .automatic,
         loading: ImageLoadingPolicy = .ifNeeded
     ) async throws -> NativeSwiftFunction<Signature> {
-        try await prepare { try $0.resolveAndWait(request, in: scope, loading: loading) }
+        switch scope {
+        case .automatic:
+            if let cached = functionResolution(for: request, in: nil).cached { return cached }
+        case .image(let image) where loading == .loadedOnly:
+            if let cached = functionResolution(for: request, in: [image]).cached { return cached }
+        default: break
+        }
+        return try await prepare { try $0.resolveAndWait(request, in: scope, loading: loading) }
     }
 
-    private func resolveSwiftFunction<Signature>(
-        _ request: NativeRequest<NativeSwiftFunctionRequest<Signature>>,
-        in images: [NativeImage]
-    ) throws -> NativeSwiftFunction<Signature> {
+    private func functionResolution<Signature>(
+        for request: NativeRequest<NativeSwiftFunctionRequest<Signature>>,
+        in images: [NativeImage]?
+    ) -> SwiftResolution<NativeSwiftFunction<Signature>> {
         let declaration = request.declaration
-        return try resolver.resolveSwift(
+        return SwiftResolution(
             .function(
                 ObjectIdentifier(Signature.self),
                 NativeSymbolSpelling(declaration.name),
                 SwiftResolutionOptionsKey(declaration.options),
-                .images(images.map(\.identity))
+                images.map { .imageGenerations($0.map(\.identity.loadGeneration)) } ?? .automatic
             ),
-            request: request,
+            resolver: resolver,
             arguments: declaration.options.genericArguments
-        ) {
-            try prepareSwiftFunction(declaration) {
-                try resolver.runtime.swiftDeclarationCandidates(
-                    $0,
-                    in: images,
-                    extensionsOnly: $1,
-                    includingSharedCache: $2
-                )
-            }
-        }
+        )
     }
 }

@@ -1654,14 +1654,10 @@ struct SwiftMemberInvocationTests {
             )
             #expect(try await unsafe genericKind.unsafeInvoke() == 89)
             // The opaque result descriptor is named by the member, not its thunk.
-            let opaque = try await base.resolve(
-                .swift(
-                    .method(
-                        "opaque()",
-                        as: (() -> NativeSwiftValue).self
-                    )
-                )
+            let opaqueRequest = NativeRequest.swift(
+                .method("opaque()", as: (() -> NativeSwiftValue).self)
             )
+            let opaque = try await base.resolve(opaqueRequest)
             #expect(try unsafe opaque.unsafeInvoke(on: baseObject).withCopy { $0 as? Int64 } == 7)
             // Replacement publishes the captured entry. A redispatching thunk would
             // reach Derived's override of the replacement instead.
@@ -1719,16 +1715,11 @@ struct SwiftMemberInvocationTests {
             let opaquePlan = try unsafe opaque.prepareVirtualReplacementAndWait(with: patchOpaque)
             try unsafe opaquePlan.install()
             defer { try? opaquePlan.restore() }
-            let replaced = try base.resolveAndWait(
-                .swift(
-                    .method(
-                        "opaque()",
-                        as: (() -> NativeSwiftValue).self
-                    )
-                )
-            )
+            let replaced = try base.resolveAndWait(opaqueRequest)
             #expect(try unsafe replaced.unsafeInvoke(on: baseObject).withCopy { $0 as? Int64 } == 9)
             try opaquePlan.restore()
+            let restored = try await base.resolve(opaqueRequest)
+            #expect(try unsafe restored.unsafeInvoke(on: baseObject).withCopy { $0 as? Int64 } == 7)
 
             // A hook's generated dispatcher has no image; a later lookup still captures it.
             let hook = try await unsafe derivedValue.hookVirtualCalls(onFailure: { _ in }) {
