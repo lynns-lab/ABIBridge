@@ -246,7 +246,8 @@ package struct SymbolCandidateMatcher {
     fileprivate private(set) var exactNames: [(offset: Int, key: [UInt8])] = []
     private var ownerOffsets: [Int] = []
     private var allCXX = false
-    private var swiftQueries: [SymbolQuery] = []
+    // An unqualified Swift query accepts symbols from every module.
+    private var swiftModules: [SwiftModuleFilter?] = []
 
     package init(_ queries: [SymbolQuery]) {
         var seen: Set<[UInt8]> = []
@@ -263,7 +264,7 @@ package struct SymbolCandidateMatcher {
             case .language(.cxx):
                 allCXX = true
             case .swiftModule, .swiftFallback, .language(.swift):
-                swiftQueries.append(query)
+                swiftModules.append(query.swiftModule)
             default:
                 break
             }
@@ -277,7 +278,16 @@ package struct SymbolCandidateMatcher {
     package func withMatcher<Value>(
         _ body: (_ accepts: (UnsafePointer<CChar>) -> Bool) -> Value
     ) -> Value {
-        storage.withUnsafeBufferPointer { bytes in
+        // A single Swift query can visit millions of shared-cache names.
+        // Select its predicate once before traversing the table.
+        if swiftModules.count == 1, exactNames.isEmpty, !allCXX, ownerOffsets.isEmpty {
+            let module = swiftModules[0]
+            return body { name in
+                guard let mangling = SwiftModuleFilter.mangledBody(of: name) else { return false }
+                return module?.matches(body: mangling) ?? true
+            }
+        }
+        return storage.withUnsafeBufferPointer { bytes in
             let strings = bytes.baseAddress!
             return body { name in
                 // Compare bytes directly so a short list only needs one or two
@@ -294,7 +304,7 @@ package struct SymbolCandidateMatcher {
                         lower = middle + 1
                     }
                 }
-                guard allCXX || !ownerOffsets.isEmpty || !swiftQueries.isEmpty else { return false }
+                guard allCXX || !ownerOffsets.isEmpty || !swiftModules.isEmpty else { return false }
                 if name.pointee == 95,
                     name[1] == 90 || (name[1] == 95 && name[2] == 90)
                 {
@@ -304,12 +314,8 @@ package struct SymbolCandidateMatcher {
                     }
                     return false
                 }
-                var swiftName = name
-                if swiftName.pointee == 95 { swiftName += 1 }
-                guard swiftName.pointee == 36,
-                    swiftName[1] == 115 || swiftName[1] == 83
-                else { return false }
-                return swiftQueries.contains { $0.acceptsCandidate(name) }
+                guard let mangling = SwiftModuleFilter.mangledBody(of: name) else { return false }
+                return swiftModules.contains { $0?.matches(body: mangling) ?? true }
             }
         }
     }
@@ -343,13 +349,16 @@ package struct SwiftModuleFilter {
         prefix = Array((String(module.utf8.count) + module).utf8CString)
     }
 
+    fileprivate static func mangledBody(of name: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
+        let prefix = name.pointee == 95 ? name + 1 : name
+        guard prefix.pointee == 36, prefix[1] == 115 || prefix[1] == 83 else { return nil }
+        return prefix + 2
+    }
+
     // Nil also describes an incomplete trie edge. Standard module and type
     // substitutions have known roots; compressed identifiers stay conservative.
     package static func knownModulePrefix(_ name: UnsafePointer<CChar>) -> Bool? {
-        var body = name
-        if body.pointee == 95 { body += 1 }
-        guard body.pointee == 36, body[1] == 115 || body[1] == 83 else { return nil }
-        body += 2
+        guard let body = mangledBody(of: name) else { return nil }
         guard body.pointee != 0 else { return nil }
         if body.pointee == 83 { return body[1] == 0 ? nil : true }
         return body.pointee == 115 || (body.pointee >= 49 && body.pointee <= 57)
@@ -360,10 +369,11 @@ package struct SwiftModuleFilter {
     }
 
     package func matches(_ name: UnsafePointer<CChar>, partial: Bool = false) -> Bool {
-        var body = name
-        if body.pointee == 95 { body += 1 }
-        guard body.pointee == 36, body[1] == 115 || body[1] == 83 else { return true }
-        body += 2
+        guard let body = Self.mangledBody(of: name) else { return true }
+        return matches(body: body, partial: partial)
+    }
+
+    fileprivate func matches(body: UnsafePointer<CChar>, partial: Bool = false) -> Bool {
         if body.pointee == 115 { return module == "Swift" }
         if body.pointee == 83 {
             // S alone can be an unfinished trie edge. So and SC are modules;

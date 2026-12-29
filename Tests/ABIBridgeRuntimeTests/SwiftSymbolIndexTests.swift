@@ -428,11 +428,14 @@ struct SwiftSymbolIndexTests {
         let names = Array("_plain\0_$s5First4echoyyF\0unterminated".utf8)
         var data = Data(repeating: 0, count: 7)
         let section = UInt8(N_SECT)
-        for (offset, address, type) in [
-            (UInt32(0), UInt64(0x1000), section), (7, 0x2000, section | UInt8(N_EXT | N_PEXT)),
+        let lastNUL = UInt32(try #require(names.lastIndex(of: 0)))
+        let entries: [(UInt32, UInt64, UInt8)] = [
+            (0, 0x1000, section), (7, 0x2000, section | UInt8(N_EXT | N_PEXT)),
             (.max, 0x3000, section), (27, 0x4000, section),
             (0, 0x5000, section | 0x20), (7, 0x6000, UInt8(N_ABS)),
-        ] {
+            (1, 0x7000, section), (lastNUL, 0x8000, section),
+        ]
+        for (offset, address, type) in entries {
             var entry = nlist_64()
             entry.n_type = type
             entry.n_un.n_strx = offset
@@ -441,18 +444,27 @@ struct SwiftSymbolIndexTests {
         }
         let stringsOffset = data.count - 7
         data.append(contentsOf: names)
+        data.append(0)  // Outside the declared string table.
         var layout = DyldCacheLocalSymbolsInfo.Layout()
-        layout.nlistCount = 6
+        layout.nlistCount = UInt32(entries.count)
         layout.stringsOffset = UInt32(stringsOffset)
         layout.stringsSize = UInt32(names.count)
         let table = try #require(
             SharedCacheSymbols.MappedSymbols(data: data, localSymbolsOffset: 7, layout: layout)
         )
+        var truncated = layout
+        truncated.stringsSize = 6
+        let unterminated = try #require(
+            SharedCacheSymbols.MappedSymbols(data: data, localSymbolsOffset: 7, layout: truncated)
+        )
         data.removeAll()
+        unterminated.forEach(in: entries.indices) { _, _ in
+            Issue.record("A table without a terminator has no readable names")
+        }
         var actual: [(String, UInt64)] = []
-        table.forEach(in: 0..<6) { actual.append((String(cString: $0), $1)) }
-        #expect(actual.map(\.0) == ["_plain", "_$s5First4echoyyF"])
-        #expect(actual.map(\.1) == [0x1000, 0x2000])
+        table.forEach(in: entries.indices) { actual.append((String(cString: $0), $1)) }
+        #expect(actual.map(\.0) == ["_plain", "_$s5First4echoyyF", "plain", ""])
+        #expect(actual.map(\.1) == [0x1000, 0x2000, 0x7000, 0x8000])
         actual.removeAll()
         table.forEach(in: 1..<6) { actual.append((String(cString: $0), $1)) }
         #expect(actual.map(\.0) == ["_$s5First4echoyyF"])
