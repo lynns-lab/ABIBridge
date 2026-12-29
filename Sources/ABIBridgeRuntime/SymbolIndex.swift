@@ -55,8 +55,10 @@ package enum DeclarationKey {
         return hasher.finalize()
     }
 
-    package static func make(_ declaration: String, language: NativeLanguage) -> [UInt8] {
-        make(language == .swift ? canonicalCollections(declaration) : declaration)
+    package static func make(_ declaration: String, language: NativeLanguage? = nil) -> [UInt8] {
+        var key: [UInt8] = []
+        encode(declaration, language: language, into: &key)
+        return key
     }
 
     private static let collectionSpelling = try! NSRegularExpression(
@@ -66,7 +68,9 @@ package enum DeclarationKey {
     // Swift runtime and toolchain demanglers use both nominal and sugared
     // spellings. Normalize only Swift's three language-defined type sugars.
     private static func canonicalCollections(_ source: String) -> String {
-        guard source.contains("Swift.") else { return source }
+        guard source.utf8.contains(UInt8(ascii: "<")), source.contains("Swift.") else {
+            return source
+        }
         var remaining = source
         var result = ""
         while let match = collectionSpelling.firstMatch(
@@ -112,8 +116,13 @@ package enum DeclarationKey {
         return result + remaining
     }
 
-    package static func make(_ declaration: String) -> [UInt8] {
-        var key: [UInt8] = []
+    fileprivate static func encode(
+        _ spelling: String,
+        language: NativeLanguage?,
+        into key: inout [UInt8]
+    ) {
+        let declaration = language == .swift ? canonicalCollections(spelling) : spelling
+        key.removeAll(keepingCapacity: true)
         key.reserveCapacity(declaration.utf8.count * 2)
         var inIdentifier = false
         for byte in declaration.utf8 {
@@ -131,7 +140,6 @@ package enum DeclarationKey {
                 inIdentifier = false
             }
         }
-        return key
     }
 
     package static func demangle(_ raw: String, language: NativeLanguage) -> String? {
@@ -1372,20 +1380,26 @@ final class SymbolTables {
                 query.declaration.language == .swift
                 ? swiftSymbols(in: swiftBucket, descriptorKind: descriptorKind, matching: accepts)
                 : tableSymbols(matching: accepts)
-            symbols += filteredExports(
+            // Definitions commonly occur in both nlist and the export trie.
+            // Merge them once, before shared-cache additions can arrive.
+            var seen = Set<IndexedSymbol>(minimumCapacity: symbols.count)
+            symbols.removeAll { !seen.insert($0).inserted }
+            forEachMatchingExport(
                 prefixes: prefixes,
                 query: query,
                 swiftBucket: swiftBucket,
                 accepts: accepts
-            )
+            ) { symbol in
+                if seen.insert(symbol).inserted { symbols.append(symbol) }
+            }
             imageSymbols[scope] = symbols
             weight += 1 + symbols.count
         }
-        symbols += localSymbols.filter { $0.name.withCString(accepts) }
-        // Definitions commonly occur in both nlist and the export trie.
-        // Demangle each distinct spelling/address/source only once.
         var seen = Set<IndexedSymbol>()
-        symbols = symbols.filter { seen.insert($0).inserted }
+        for symbol in localSymbols
+        where symbol.name.withCString(accepts) && seen.insert(symbol).inserted {
+            symbols.append(symbol)
+        }
         sourceSymbols[scope] = symbols
         weight += 1 + symbols.count
         return symbols
@@ -1393,14 +1407,14 @@ final class SymbolTables {
 
     // An owner substring can occur later in a C++ name, so only Swift's proven
     // known module prefix may prune a subtree. Other filters apply at terminals.
-    private func filteredExports(
+    private func forEachMatchingExport(
         prefixes: [String],
         query: SymbolQuery,
         swiftBucket: SwiftBucket?,
-        accepts: (UnsafePointer<CChar>) -> Bool
-    ) -> [IndexedSymbol] {
+        accepts: (UnsafePointer<CChar>) -> Bool,
+        _ visit: (IndexedSymbol) -> Void
+    ) {
         let prefixes = prefixes.map { Array($0.utf8) }
-        var symbols: [IndexedSymbol] = []
         func cString(_ name: UnsafeBufferPointer<UInt8>) -> UnsafePointer<CChar> {
             UnsafeRawPointer(name.baseAddress!).assumingMemoryBound(to: CChar.self)
         }
@@ -1424,10 +1438,9 @@ final class SymbolTables {
                         offset: offset
                     )
                 else { return }
-                symbols.append(symbol)
+                visit(symbol)
             }
         )
-        return symbols
     }
 
     func matches(_ query: SymbolQuery) -> [IndexedSymbol] {
@@ -1472,25 +1485,21 @@ final class SymbolTables {
         if decoded[scope] == nil {
             let candidates = symbols(for: query, swiftBucket: swiftBucket)
             var index: [Int: [IndexedSymbol]] = [:]
+            if filter == nil { index.reserveCapacity(candidates.count) }
+            var key: [UInt8] = []
             for symbol in candidates {
-                guard filter?.matchesMember(symbol.name) ?? true else { continue }
-                guard
+                guard filter?.matchesMember(symbol.name) ?? true,
                     let name = DeclarationKey.demangle(symbol.name, language: declaration.language)
                 else { continue }
-                var names = [name]
+                func insert(_ spelling: String) {
+                    DeclarationKey.encode(spelling, language: declaration.language, into: &key)
+                    index[DeclarationKey.fingerprint(key), default: []].append(symbol)
+                    weight += 1
+                }
+                insert(name)
                 if declaration.language == .swift {
-                    if let alias = SymbolIndex.operatorAlias(name) { names.append(alias) }
-                    names += SymbolIndex.nominalDescriptorAliases(name)
+                    for alias in SymbolIndex.aliases(of: name) { insert(alias) }
                 }
-                for name in names {
-                    index[
-                        DeclarationKey.fingerprint(
-                            DeclarationKey.make(name, language: declaration.language)
-                        ),
-                        default: []
-                    ].append(symbol)
-                }
-                weight += names.count
             }
             decoded[scope] = index
             weight += 1
@@ -1872,25 +1881,26 @@ extension SymbolIndex {
         _ candidates: [IndexedSymbol],
         query: SymbolQuery
     ) -> [IndexedSymbol] {
-        candidates.filter { symbol in
-            guard
-                let name = DeclarationKey.demangle(
-                    symbol.name,
-                    language: query.declaration.language
-                )
-            else { return false }
-            var names = [name]
-            if query.declaration.language == .swift {
-                if let alias = operatorAlias(name) { names.append(alias) }
-                names += nominalDescriptorAliases(name)
+        let language = query.declaration.language
+        func matches(_ spelling: String) -> Bool {
+            DeclarationKey.make(spelling, language: language) == query.key
+        }
+        return candidates.filter { symbol in
+            guard let name = DeclarationKey.demangle(symbol.name, language: language) else {
+                return false
             }
-            return names.contains {
-                DeclarationKey.make($0, language: query.declaration.language) == query.key
-            }
+            return matches(name)
+                || (language == .swift && aliases(of: name).contains(where: matches))
         }
     }
 
-    package static func nominalDescriptorAliases(_ name: String) -> [String] {
+    fileprivate static func aliases(of name: String) -> [String] {
+        var aliases = nominalDescriptorAliases(name)
+        if let alias = operatorAlias(name) { aliases.insert(alias, at: 0) }
+        return aliases
+    }
+
+    private static func nominalDescriptorAliases(_ name: String) -> [String] {
         let marker = "nominal type descriptor for "
         guard name.hasPrefix(marker) else { return [] }
         let original = String(name.dropFirst(marker.count))
@@ -1909,15 +1919,13 @@ extension SymbolIndex {
     }
 
     package static func operatorAlias(_ name: String) -> String? {
-        for fixity in [" infix", " prefix", " postfix"] {
-            for suffix in ["(", "<"] {
-                guard let offset = byteOffset(of: fixity + suffix, in: name) else { continue }
-                return String(decoding: name.utf8.prefix(offset), as: UTF8.self)
-                    + String(
-                        decoding: name.utf8.dropFirst(offset + fixity.utf8.count),
-                        as: UTF8.self
-                    )
-            }
+        // All three fixities end in "fix". Most declarations have none.
+        guard byteOffset(of: "fix", in: name) != nil else { return nil }
+        for marker in [" infix(", " infix<", " prefix(", " prefix<", " postfix(", " postfix<"] {
+            guard let offset = byteOffset(of: marker, in: name) else { continue }
+            let suffix = offset + marker.utf8.count - 1
+            return String(decoding: name.utf8.prefix(offset), as: UTF8.self)
+                + String(decoding: name.utf8.dropFirst(suffix), as: UTF8.self)
         }
         return nil
     }
