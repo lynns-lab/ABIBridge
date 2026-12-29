@@ -73,4 +73,4 @@ C++ and Objective-C++ use `runtime::resolve(query, selector, image_loading::if_n
 
 Set `ABISymbolRequest.loading` to `ABIImageLoadIfNeeded` or `ABIImageLoadedOnly` for single or batch C lookup. Zero selects the former. `ABIResolveCXXVTable` takes an `ABIImageSelector` and the same loading policy before its failure output. Rebuild C consumers when adopting changed headers or request layouts.
 
-Platform loader and code-signing rules determine which targets can be acquired. Package build coverage does not establish runtime loading permission for every library on every Apple platform.
+Platform loader and code-signing rules determine which targets can be acquired.

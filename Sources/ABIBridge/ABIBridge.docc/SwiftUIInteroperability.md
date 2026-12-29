@@ -81,10 +81,10 @@ An imported resilient `Container<Text>` can declare a formally indirect conventi
 
 ## Isolation, updates, and lifetime
 
-Construct, invoke, embed, mutate, and release the tested UI on MainActor. Native call handles are Sendable; that does not establish the native declaration's executor requirements. The hidden view and its host do not become Sendable.
+Create, update, and release the view and its host on `MainActor`. You can pass a `Sendable` call handle between tasks. Invoke the factory on the executor its declaration requires.
 
 SwiftUI keeps its normal view identity and state lifecycle. An Observable model remains the source of displayed state. Changing the erased view type follows AnyView's hierarchy replacement behavior, and stored native actions need their closure context and code owners alive.
 
-Tests compare concrete rendered values, opaque state updates, retained actions, and final reference release. An external consumer loads the provider dylib without importing its module. Those checks cover the declared interfaces; private view-tree synthesis and undocumented SwiftUI APIs are outside this path.
+These interfaces give you the view the provider returns. They do not expose its private view hierarchy.
 
 See Apple's [UIHostingController](https://developer.apple.com/documentation/swiftui/uihostingcontroller), [NSHostingView](https://developer.apple.com/documentation/swiftui/nshostingview), [AnyView](https://developer.apple.com/documentation/swiftui/anyview), and [ImageRenderer](https://developer.apple.com/documentation/swiftui/imagerenderer) contracts.

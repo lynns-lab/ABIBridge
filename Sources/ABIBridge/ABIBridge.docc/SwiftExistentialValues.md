@@ -57,7 +57,7 @@ An ordinary protocol-returning getter can also use `(() -> NativeSwiftValue).sel
 
 The same representations work in generated and returned Swift closures. Use the matching synchronous or async wrapper from <doc:SwiftClosureValues>.
 
-Authentication follows the formal Swift signature. Opaque containers are formally indirect. A class-constrained existential remains class-based for authentication even when its object/witness component list uses indirect physical storage. Optional class and error containers have distinct authentication identities. Compiler probes compare these identities with generated arm64e calls.
+Authentication follows the formal Swift signature. Opaque containers are formally indirect. A class-constrained existential remains class-based for authentication even when its object/witness component list uses indirect physical storage. Optional class and error containers have distinct authentication identities.
 
 ## Scope and compiler limitations
 
@@ -71,4 +71,4 @@ Swift compiler/runtime discrepancies can make native container storage disagree 
 
 Simple compositions such as `any PackBase<repeat each T> & Marker` support empty and mixed superclass packs. Primary-associated-type constraints require extended metadata, whose Swift 6.3 generalization omits the superclass-pack layout. A Swift 6.3.3 compiler control fails with `Expected metadata but got a metadata pack` before ABIBridge is entered; bridge preparation reports this unsupported shape.
 
-The metadata classification follows Swift's [simple existential metadata](https://github.com/swiftlang/swift/blob/swift-6.3-RELEASE/include/swift/ABI/Metadata.h) and [existential flags](https://github.com/swiftlang/swift/blob/swift-6.3-RELEASE/include/swift/ABI/MetadataValues.h). Compiler fixtures cover arm64 and arm64e. Runtime validation is recorded separately.
+The metadata classification follows Swift's [simple existential metadata](https://github.com/swiftlang/swift/blob/swift-6.3-RELEASE/include/swift/ABI/Metadata.h) and [existential flags](https://github.com/swiftlang/swift/blob/swift-6.3-RELEASE/include/swift/ABI/MetadataValues.h).
