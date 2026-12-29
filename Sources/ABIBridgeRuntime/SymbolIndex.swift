@@ -9,9 +9,7 @@ import Synchronization
 extension nlist_64 {
     // Debugging records use the entire type byte and can overlap N_SECT.
     // The external and private-external bits do not change the definition.
-    var sectionAddress: UInt64? {
-        Int32(n_type) & (N_STAB | N_TYPE) == N_SECT ? n_value : nil
-    }
+    var typeWithoutVisibility: Int32 { Int32(n_type) & (N_STAB | N_TYPE) }
 }
 
 package struct IndexedSymbol: Hashable, Sendable {
@@ -276,43 +274,26 @@ package struct SymbolCandidateMatcher {
         }
     }
 
-    // Compare bytes directly so a short list only needs one or two
-    // comparisons, even when the image has very long mangled names.
-    private func exactIndex(
-        of name: UnsafePointer<CChar>,
-        in strings: UnsafePointer<CChar>
-    ) -> Int? {
-        var lower = 0
-        var upper = exactNames.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            let order = strcmp(name, strings + exactNames[middle].offset)
-            if order == 0 { return middle }
-            if order < 0 {
-                upper = middle
-            } else {
-                lower = middle + 1
-            }
-        }
-        return nil
-    }
-
-    fileprivate func withExactMatcher(
-        _ body: (_ index: (UnsafePointer<CChar>) -> Int?) -> Void
-    ) {
-        storage.withUnsafeBufferPointer { bytes in
-            let strings = bytes.baseAddress!
-            body { exactIndex(of: $0, in: strings) }
-        }
-    }
-
     package func withMatcher<Value>(
         _ body: (_ accepts: (UnsafePointer<CChar>) -> Bool) -> Value
     ) -> Value {
         storage.withUnsafeBufferPointer { bytes in
             let strings = bytes.baseAddress!
             return body { name in
-                if exactIndex(of: name, in: strings) != nil { return true }
+                // Compare bytes directly so a short list only needs one or two
+                // comparisons, even when the image has very long mangled names.
+                var lower = 0
+                var upper = exactNames.count
+                while lower < upper {
+                    let middle = lower + (upper - lower) / 2
+                    let order = strcmp(name, strings + exactNames[middle].offset)
+                    if order == 0 { return true }
+                    if order < 0 {
+                        upper = middle
+                    } else {
+                        lower = middle + 1
+                    }
+                }
                 guard allCXX || !ownerOffsets.isEmpty || !swiftQueries.isEmpty else { return false }
                 if name.pointee == 95,
                     name[1] == 90 || (name[1] == 95 && name[2] == 90)
@@ -946,33 +927,33 @@ final class SymbolTables {
         return IndexedSymbol(name: String(cString: name), address: address, source: .image)
     }
 
-    private func forEachSectionSymbol(_ visit: (UnsafePointer<CChar>, UInt64) -> Void) {
+    private func tableSymbols(matching predicate: (UnsafePointer<CChar>) -> Bool) -> [IndexedSymbol]
+    {
         if let table = macho.symbols64 {
+            var result: [IndexedSymbol] = []
             var index = 0
             while index < table.numberOfSymbols {
                 let entry = table.symbols[index]
                 index += 1
-                guard let address = entry.sectionAddress else { continue }
+                guard case N_SECT = entry.typeWithoutVisibility else { continue }
                 let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
-                visit(name, address)
+                guard predicate(name) else { continue }
+                if let symbol = sectionSymbol(name: name, value: entry.n_value) {
+                    result.append(symbol)
+                }
             }
-        } else if let symbols = macho.symbols32 {
-            for symbol in symbols {
-                guard case .sect(let value) = symbol.value else { continue }
-                visit(symbol.nameC, value)
+            return result
+        }
+        func collect(_ symbols: some Sequence<MachOImage.Symbol>) -> [IndexedSymbol] {
+            symbols.compactMap { symbol in
+                guard case .sect(let value) = symbol.value, predicate(symbol.nameC) else {
+                    return nil
+                }
+                return sectionSymbol(name: symbol.nameC, value: value)
             }
         }
-    }
-
-    private func tableSymbols(matching predicate: (UnsafePointer<CChar>) -> Bool) -> [IndexedSymbol]
-    {
-        var result: [IndexedSymbol] = []
-        forEachSectionSymbol { name, value in
-            if predicate(name), let symbol = sectionSymbol(name: name, value: value) {
-                result.append(symbol)
-            }
-        }
-        return result
+        if let symbols = macho.symbols32 { return collect(symbols) }
+        return []
     }
 
     // Keep offsets rather than names: another module can reuse the language
@@ -992,7 +973,7 @@ final class SymbolTables {
                 let entry = table.symbols[index]
                 let current = index
                 index += 1
-                guard entry.sectionAddress != nil else { continue }
+                guard case N_SECT = entry.typeWithoutVisibility else { continue }
                 let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
                 var prefix = name
                 if prefix.pointee == 95 { prefix += 1 }
@@ -1041,17 +1022,10 @@ final class SymbolTables {
     func collectExactNames(for query: SymbolQuery, using batch: () -> SymbolCandidateMatcher?) {
         guard linkerNames[query.key] == nil, let matcher = batch(), matcher.exactNames.count > 1
         else { return }
-        var matches = Array(repeating: [IndexedSymbol](), count: matcher.exactNames.count)
-        matcher.withExactMatcher { index in
-            forEachSectionSymbol { name, value in
-                if let slot = index(name), let symbol = sectionSymbol(name: name, value: value) {
-                    matches[slot].append(symbol)
-                }
-            }
-        }
-        for (entry, symbols) in zip(matcher.exactNames, matches) {
-            let key = entry.key
-            guard linkerNames[key] == nil else { continue }
+        let matches = matcher.withMatcher { tableSymbols(matching: $0) }
+        let grouped = Dictionary(grouping: matches) { Array($0.name.utf8) }
+        for (_, key) in matcher.exactNames where linkerNames[key] == nil {
+            let symbols = grouped[key] ?? []
             linkerNames[key] = LinkerMatches(symbols: symbols)
             weight += 1 + symbols.count
         }
@@ -1083,94 +1057,16 @@ final class SymbolTables {
         return matches.symbols
     }
 
-    // Export trie edges are byte strings and can split a UTF-8 sequence.
-    // Keep labels in the image until lookup has matched a complete name.
-    private struct ExportNode: Sequence, IteratorProtocol {
-        private let bytes: UnsafeBufferPointer<UInt8>
-        private let terminal: UnsafeBufferPointer<UInt8>
-        private var offset: Int
-        private var remaining: UInt8
-
-        init?(_ bytes: UnsafeBufferPointer<UInt8>, at node: Int) {
-            var offset = node
-            guard let size = Self.readULEB128(in: bytes, at: &offset),
-                size <= bytes.count - offset
-            else { return nil }
-            self.bytes = bytes
-            let end = offset + Int(size)
-            terminal = UnsafeBufferPointer(rebasing: bytes[offset..<end])
-            remaining = end < bytes.count ? bytes[end] : 0
-            self.offset = end + 1
-        }
-
-        var symbolOffset: Int? {
-            // A re-export or a stub with a resolver has no address in this image.
-            var cursor = 0
-            guard let flags = Self.readULEB128(in: terminal, at: &cursor),
-                flags & UInt(EXPORT_SYMBOL_FLAGS_REEXPORT | EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER)
-                    == 0,
-                let value = Self.readULEB128(in: terminal, at: &cursor)
-            else { return nil }
-            return Int(bitPattern: value)
-        }
-
-        mutating func next() -> (label: UnsafeBufferPointer<UInt8>, node: Int)? {
-            guard remaining > 0, offset < bytes.count else { return nil }
-            let start = offset
-            while offset < bytes.count, bytes[offset] != 0 { offset += 1 }
-            guard start < offset, offset < bytes.count else {
-                remaining = 0
-                return nil
-            }
-            let label = UnsafeBufferPointer(rebasing: bytes[start..<offset])
-            offset += 1
-            guard let child = Self.readULEB128(in: bytes, at: &offset), child < bytes.count else {
-                remaining = 0
-                return nil
-            }
-            remaining -= 1
-            return (label, Int(child))
-        }
-
-        private static func readULEB128(
-            in bytes: UnsafeBufferPointer<UInt8>,
-            at offset: inout Int
-        ) -> UInt? {
-            var value: UInt = 0
-            var shift = 0
-            while offset < bytes.count, shift < UInt.bitWidth {
-                let byte = bytes[offset]
-                offset += 1
-                let payload = UInt(byte & 0x7f)
-                guard payload <= UInt.max >> shift else { return nil }
-                value |= payload << shift
-                shift += 7
-                if byte < 0x80 { return value }
-            }
-            return nil
-        }
-    }
-
-    private var exportBytes: UnsafeBufferPointer<UInt8>? {
-        guard let trie = exportTrie else { return nil }
-        return UnsafeBufferPointer(
-            start: trie.basePointer.assumingMemoryBound(to: UInt8.self),
-            count: trie.exportSize
-        )
-    }
-
     private func exportedOffset(named name: [UInt8]) -> Int? {
-        guard !name.isEmpty, let bytes = exportBytes else { return nil }
-        var remaining = name[...]
-        var offset = 0
-        while let node = ExportNode(bytes, at: offset) {
-            if remaining.isEmpty { return node.symbolOffset }
-            guard let child = node.first(where: { remaining.starts(with: $0.label) })
-            else { return nil }
-            remaining = remaining.dropFirst(child.label.count)
-            offset = child.node
-        }
-        return nil
+        guard !name.isEmpty else { return nil }
+        var result: Int?
+        forEachExport(
+            descendingInto: { name.starts(with: $0) },
+            { prefix, offset in
+                if prefix.count == name.count { result = offset }
+            }
+        )
+        return result
     }
 
     /// The symbols this image exports with names starting with `prefix` and,
@@ -1218,10 +1114,25 @@ final class SymbolTables {
         descendingInto enters: (_ name: UnsafeBufferPointer<UInt8>) -> Bool,
         _ visit: (_ name: UnsafeBufferPointer<UInt8>, _ offset: Int) -> Void
     ) {
-        guard let bytes = exportBytes else { return }
+        guard let trie = exportTrie else { return }
+        let base = trie.basePointer.assumingMemoryBound(to: UInt8.self)
+        let size = trie.exportSize
+        func readULEB128(at offset: inout Int) -> UInt? {
+            var value: UInt = 0
+            var shift = 0
+            while offset < size {
+                let byte = base[offset]
+                offset += 1
+                value |= UInt(byte & 0x7f) << shift
+                shift += 7
+                if byte < 0x80 { return value }
+            }
+            return nil
+        }
         struct Edge {
             let node: Int
-            let label: UnsafeBufferPointer<UInt8>
+            let label: Int
+            let labelCount: Int
             let parentCount: Int
         }
         var name: [UInt8] = []
@@ -1234,23 +1145,48 @@ final class SymbolTables {
                 body(UnsafeBufferPointer(rebasing: $0.dropLast()))
             }
         }
-        let root = Edge(node: 0, label: UnsafeBufferPointer(start: nil, count: 0), parentCount: 0)
-        var pending = [root]
+        var pending = [Edge(node: 0, label: 0, labelCount: 0, parentCount: 0)]
         while let edge = pending.popLast() {
-            guard let node = ExportNode(bytes, at: edge.node) else { continue }
             name.removeSubrange(edge.parentCount...)
-            name.append(contentsOf: edge.label)
+            name.append(
+                contentsOf: UnsafeBufferPointer(start: base + edge.label, count: edge.labelCount)
+            )
             let count = name.count
-            if let offset = node.symbolOffset {
-                withTerminatedName { visit($0, offset) }
+            var offset = edge.node
+            guard let terminalSize = readULEB128(at: &offset),
+                let terminalCount = Int(exactly: terminalSize)
+            else { continue }
+            if terminalCount != 0 {
+                // A re-export or a stub with a resolver has no address in this image.
+                var content = offset
+                if let flags = readULEB128(at: &content),
+                    flags
+                        & UInt(EXPORT_SYMBOL_FLAGS_REEXPORT | EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER)
+                        == 0,
+                    let value = readULEB128(at: &content)
+                {
+                    withTerminatedName { visit($0, Int(bitPattern: value)) }
+                }
             }
-            for child in node {
-                name.append(contentsOf: child.label)
+            var child = offset.addingReportingOverflow(terminalCount)
+            guard !child.overflow, child.partialValue < size else { continue }
+            let childCount = base[child.partialValue]
+            child.partialValue += 1
+            for _ in 0..<childCount where child.partialValue < size {
+                let label = child.partialValue
+                while child.partialValue < size, base[child.partialValue] != 0 {
+                    child.partialValue += 1
+                }
+                let labelCount = child.partialValue - label
+                child.partialValue += 1
+                guard let target = readULEB128(at: &child.partialValue) else { break }
+                name.append(contentsOf: UnsafeBufferPointer(start: base + label, count: labelCount))
                 let entered = withTerminatedName(enters)
                 name.removeSubrange(count...)
-                if entered {
-                    pending.append(Edge(node: child.node, label: child.label, parentCount: count))
-                }
+                guard entered, let node = Int(exactly: target) else { continue }
+                pending.append(
+                    Edge(node: node, label: label, labelCount: labelCount, parentCount: count)
+                )
             }
         }
     }
