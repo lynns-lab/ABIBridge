@@ -55,6 +55,21 @@ struct SymbolIndexStorageTests {
         }
     }
 
+    @Test(
+        arguments: [
+            [4],  // Only three bytes remain.
+            [0x82, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02],  // 2^64 + 2.
+        ] as [[UInt8]]
+    )
+    func lookupAndEnumerationIgnoreInvalidExportSizes(size: [UInt8]) {
+        let trie: [UInt8] = [0, 1, 65, 0, 5] + size + [0, 42, 0]
+        withExports(trie) { tables, _ in
+            let a = SymbolQuery(NativeDeclaration(machOName: "A", language: .c))
+            #expect(tables.matches(a).isEmpty)
+            #expect(tables.exportedSymbols(withPrefix: "A").isEmpty)
+        }
+    }
+
     @Test(arguments: [false, true])
     func memberAndOrdinaryIndexesCanBeBuiltInEitherOrder(extensionFirst: Bool) async throws {
         let module = "IndexOrder_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
