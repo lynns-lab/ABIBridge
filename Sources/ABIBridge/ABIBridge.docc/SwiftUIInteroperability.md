@@ -1,8 +1,8 @@
 # Using native SwiftUI views
 
-Choose a Swift invocation path from the native result type and the types available to your consumer or adapter.
+Choose how to display a native view based on the factory's return type and the modules you can import.
 
-| Native interface | Consumer requirements | Verified path |
+| Native interface | Consumer requirements | How to display the result |
 | --- | --- | --- |
 | Compiled factory returning UIViewController or NSView | Platform SDK and the exact factory signature | Resolve and call the host factory, then embed it using normal platform containment |
 | Concrete Text, Image, Color, or AnyView | Import SwiftUI and declare the established ABI with ABIBridgeSwiftValue | Pass/return the actual Swift value; the compiler owns its reference payloads |

@@ -1,8 +1,10 @@
 # Calling Swift functions with opaque results
 
-Use ``NativeSwiftValue`` for a native declaration returning `some P`. The matched declaration's opaque descriptor supplies the hidden type and its result convention; runtime metadata supplies storage size and alignment.
+Call a factory returning `some P` and work with its result as a ``NativeSwiftValue``.
 
-For a loaded module declaring `func makeSummary(_ title: String) -> some Summary`:
+The declaration's opaque descriptor supplies the hidden type and its calling convention. Runtime metadata supplies the storage size and alignment.
+
+For example, suppose a loaded module declares `func makeSummary(_ title: String) -> some Summary`.
 
 ```swift
 let make = try ABIRuntime.shared.resolveAndWait(.swift(.function(

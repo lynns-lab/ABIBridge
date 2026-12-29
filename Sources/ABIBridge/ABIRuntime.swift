@@ -1,12 +1,12 @@
 import Foundation
 
-/// Resolves declarations using shared image and symbol indexes.
+/// Finds native symbols and prepares functions and methods for invocation.
 ///
-/// Use ``shared`` to reuse completed resolutions across callers, or create a runtime with independent caches. A runtime owns its resolution caches and the image leases they hold. Installed hooks, the image catalog, native call interfaces, and inferred Swift value conventions belong to the process and are the same for every runtime. Search indexes are shared by overlapping lookups and released when the last lookup or ``prepare(_:)`` batch finishes. Explicit scopes acquire images by default. Image and symbol handles retain their images until the last owner releases them.
+/// Use ``shared`` to reuse lookups across callers. Create a separate runtime when you need to clear one component's caches without affecting others. Each runtime retains the images in its caches. An image or symbol handle keeps its image loaded even after you clear those caches.
 ///
-/// Searches prepare indexes on demand. Async resolution moves search and call preparation to a worker; bound Objective-C receiver callbacks and C++ virtual-slot capture stay on the caller's executor. `resolve…AndWait` factories run on the caller's thread and wait for any required work already in progress. Use `prepare(_:)` to start that work early without occupying the caller's actor.
+/// Overlapping lookups share search indexes. To reuse an index across a series of lookups, group them in ``prepare(_:)``. The runtime schedules index cleanup after one second without a lookup. Hooks, the image catalog, native call interfaces, and inferred Swift value conventions are shared across the process.
 ///
-/// See <doc:SymbolLookup> for search scopes and the raw-address contract.
+/// Use `resolve` to move search and preparation off the caller's executor, or `resolveAndWait` to wait on the calling thread. Bound Objective-C receiver callbacks and C++ virtual slot capture stay on the caller's executor. For image selection and address lifetime, see <doc:SymbolLookup>.
 public final class ABIRuntime: Sendable {
     /// Independently removable caches owned by a runtime.
     public enum Cache: CaseIterable, Hashable, Sendable {
@@ -53,9 +53,9 @@ public final class ABIRuntime: Sendable {
         try resolver.runtime.images(matching: selector)
     }
 
-    /// Returns retained handles for matching loaded images on a worker queue.
+    /// Returns matching loaded images without blocking the caller's executor.
     ///
-    /// This has the same scope and ownership contract as `resolveImagesAndWait(matching:)`. The caller suspends while image enumeration runs independently of its actor.
+    /// Enumeration follows the same rules as ``resolveImagesAndWait(matching:)``. Each returned handle retains its image.
     public func resolveImages(
         matching selector: ImageSelector = .automatic
     ) async throws -> [NativeImage] {
@@ -102,9 +102,9 @@ public final class ABIRuntime: Sendable {
         resolver.runtime.resolve(requests)
     }
 
-    /// Finds a declaration on a worker, performing or joining its required preparation.
+    /// Finds a symbol without blocking the caller's executor.
     ///
-    /// This has the same resolution and image-retention contract as `resolveAndWait(_:in:loading:)`. Search, image acquisition, and index preparation run independently of the caller's actor.
+    /// The search can load an explicitly selected image. The returned symbol keeps its image loaded. See <doc:SymbolLookup> for how the runtime handles multiple matches.
     public func resolve(
         _ declaration: NativeDeclaration,
         in selector: ImageSelector = .automatic,
@@ -115,14 +115,16 @@ public final class ABIRuntime: Sendable {
         }
     }
 
-    /// Resolves aliases and ordered image fallback on a worker queue.
+    /// Searches for a symbol and its aliases in the requested image scopes.
+    ///
+    /// Lookup tries the next scope only when an image or declaration is absent. Conflicting aliases fail the lookup.
     public func resolve(_ request: NativeSymbolRequest) async throws -> ResolvedSymbol {
         try await NativePreparation.run { try self.resolveAndWait(request) }
     }
 
-    /// Resolves independent requirements on a worker, preserving order and partial success.
+    /// Resolves a batch of requests and returns a result for each request in input order.
     ///
-    /// Each result retains its image. The batch is not an atomic snapshot of loader activity, and other searches join only their required preparation.
+    /// A failed lookup leaves other results intact. The batch shares indexes across requests, but images can load or unload during the search.
     public func resolve(
         _ requests: [NativeSymbolRequest]
     ) async -> [Result<ResolvedSymbol, any Error>] {
@@ -131,7 +133,9 @@ public final class ABIRuntime: Sendable {
 
     /// Prepares typed handles using the synchronous lookup APIs.
     ///
-    /// The operation runs on a worker and shares lookup indexes for the duration of the closure. Indexes are released after the last overlapping lookup or preparation finishes. Native call interfaces, resolved Swift types, and completed Swift calls remain cached for reuse. Equivalent Swift requests reuse completed handles even when this operation's result is discarded. Lookup may load images and run their initializers on that worker. Calling a prepared function remains an explicit operation.
+    /// Run synchronous lookups inside `operation` to share indexes across the batch. The closure runs on a worker, where loading an image can also run its initializers.
+    ///
+    /// The runtime can reuse completed resolutions even if you discard the result. Preparing a function doesn't invoke it. See <doc:SymbolLookup#Cache-and-loader-lifetime> for index and cache lifetimes.
     ///
     /// - Parameter operation: Synchronous lookups to start before their results are needed.
     /// - Returns: The prepared value, which can be retained for later calls.
@@ -146,11 +150,7 @@ public final class ABIRuntime: Sendable {
 
     /// Shares working lookup indexes across asynchronous preparation.
     ///
-    /// The closure keeps the caller's actor isolation, including access to values
-    /// that are not Sendable. Use asynchronous resolution inside it to keep
-    /// symbol scanning off that actor. Indexes are released one second after
-    /// the last overlapping lookup or batch finishes, including after an error.
-    /// Completed resolutions remain available outside the batch.
+    /// The closure stays on the caller's actor and can access values that aren't `Sendable`. Use `await runtime.resolve(...)` inside the closure to move the search off that actor. Completed resolutions remain available outside the batch. See <doc:SymbolLookup#Cache-and-loader-lifetime>.
     ///
     /// - Parameters:
     ///   - isolation: The caller's actor isolation, inherited by default.

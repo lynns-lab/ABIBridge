@@ -1,6 +1,6 @@
 # C, C++, and Objective-C++ interfaces
 
-Use the ABIBridge product from native consumer code through its documented public headers.
+Use ABIBridge from C, C++, or Objective-C++ through its public headers.
 
 ## Overview
 

@@ -1,6 +1,6 @@
 import ABIBridgeCore
 
-/// A prepared replacement of compiled Swift importing references.
+/// A plan for replacing references to a Swift function or method in loaded callers.
 ///
 /// Preparation captures previous entries without changing dispatch. Use `slots` to initialize replacement state, then call `install()`. Calls can arrive after the first pointer is published; changes across slots are not atomic.
 ///
@@ -8,19 +8,32 @@ import ABIBridgeCore
 ///
 /// Coordinate other writers and native code lifetimes. See <doc:SwiftImportedReplacements>.
 public final class NativeSwiftImportedReplacement<Implementation> {
-    /// Logical state and the current pointer observation.
+    /// The state of a slot when the plan last inspected it.
     public enum Status: Sendable {
-        case prepared, installed, restored, restorationRequired, displaced, unreadable
+        /// The slot still holds the original pointer captured during preparation.
+        case prepared
+        /// The slot holds the replacement installed by this plan.
+        case installed
+        /// The slot holds the original pointer again after installation.
+        case restored
+        /// The pointer write is no longer pending, but page protections still need repair.
+        case restorationRequired
+        /// The pointer differs from the one the plan expected to find.
+        case displaced
+        /// The plan couldn't read the pointer.
+        case unreadable
     }
     /// One original importing reference and its latest operation results.
     public struct Slot {
         /// Address of the importing pointer, not its code target.
         public let address: UInt
-        /// The entry captured during preparation. Nil represents a null weak reference. It is not a new lookup of the target declaration.
+        /// The entry captured during preparation, or `nil` for a null weak reference.
         public let original: Implementation?
+        /// The state of the replacement when the slot was read.
         public let status: Status
-        /// Last installation and subsequent restoration/rollback results.
+        /// The result of the most recent installation attempt.
         public let mutation: NativePointerSlotMutation?
+        /// The most recent attempt to restore the original pointer, including rollback after a failed installation.
         public let restoration: NativePointerSlotMutation?
         /// Latest attempt to repair protections left by a partial pointer operation.
         public let protectionRecovery: NativePointerSlotMutation?
@@ -31,7 +44,7 @@ public final class NativeSwiftImportedReplacement<Implementation> {
         self.storage = storage
         originals = storage.snapshots().map { $0.original.map(capture) }
     }
-    /// Copied observations. Reading state never installs or restores anything.
+    /// A snapshot of each import slot and its most recent operation results.
     public var slots: [Slot] {
         storage.snapshots().enumerated().map { index, slot in
             var current: UInt = 0
@@ -64,15 +77,18 @@ public final class NativeSwiftImportedReplacement<Implementation> {
     /// - Throws: `NativeSwiftReplacementError` with the failed slot indexes.
     @unsafe public func install() throws { try storage.install() }
 
-    /// Restores captured bits wherever this plan still has an outstanding write. Never overwrites a different current pointer. Failed restorations can be retried; inspect `slots` for partial writes and protection errors. Pointer comparisons cannot detect an unrelated writer's ABA changes.
+    /// Restores the original pointers in slots that still hold this plan's replacement.
+    ///
+    /// A different pointer is left untouched. A comparison cannot detect another writer changing a pointer and then changing it back.
+    ///
+    /// - Throws: ``NativeSwiftReplacementError`` if restoration fails. Inspect ``slots`` for partial writes or protection errors before retrying.
     public func restore() throws { try storage.restore() }
 }
 
 extension NativeSwiftImportedReplacement: @unchecked Sendable where Implementation: Sendable {}
 
 extension SymbolResolver {
-    /// Captures the importing references to the code that calls of `target`
-    /// run, to publish `replacement`'s code in their place.
+    /// Captures callers' references to `target` before installing `replacement`.
     func prepareSwiftImportReplacementAndWait(
         target: SwiftEntry,
         replacement: SwiftEntry,
@@ -140,7 +156,7 @@ extension NativeSwiftFunction {
 
     /// Prepares an uninstalled imported-function replacement synchronously on the caller's thread.
     ///
-    /// Selection, capture, ABI, and publication requirements match prepareImportedReplacement.
+    /// The selected images must already be loaded. Call `install()` on the returned plan to change dispatch. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -165,6 +181,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Captures references in the selected images on a worker without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareImportedReplacement<
@@ -189,6 +208,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -213,6 +235,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Captures references in the selected images on a worker without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareImportedReplacement<
@@ -237,6 +262,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -261,6 +289,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Captures references in the selected images on a worker without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareImportedReplacement<
@@ -285,6 +316,9 @@ extension NativeSwiftFunction {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -379,6 +413,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// The original method and replacement must accept the same receiver. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -403,6 +440,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on a worker without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareImportedReplacement<
@@ -427,6 +467,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -451,6 +494,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on a worker without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareImportedReplacement<
@@ -475,6 +521,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<
@@ -499,6 +548,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on a worker without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareImportedReplacement<
@@ -523,6 +575,9 @@ extension NativeSwiftMethod {
         )
     }
 
+    /// Captures references in the selected images on the calling thread without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftImportedReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public func prepareImportedReplacementAndWait<

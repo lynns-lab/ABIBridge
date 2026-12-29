@@ -13,9 +13,13 @@ public enum ImageSelector: Hashable, Sendable {
     case framework(named: String)
     /// Match an executable image path, resolving filesystem symlinks when available.
     case path(URL)
-    /// A dyld path spelling, including @rpath, @loader_path, or @executable_path. Relative loader paths use the image containing ABIBridge's native loader call, not the source location of an async Swift caller.
+    /// A dyld install name, which can include `@rpath`, `@loader_path`, or `@executable_path`.
+    ///
+    /// Relative loader paths resolve from the image containing ABIBridge's loader call. The Swift caller's location has no effect on them.
     case installName(String)
-    /// An image the caller already retains. Only this load of the image is searched; the loading policy decides whether dyld is asked to acquire and initialize it again. A hook's `from:` filter rejects it, because an importer records its dependency by name.
+    /// A specific load of an image you already retain.
+    ///
+    /// The loading policy determines whether dyld acquires and initializes the image again. A hook's `from:` filter requires a name because the importer records its dependencies by name.
     case image(NativeImage)
 
     package func validateTarget() throws {
@@ -71,7 +75,9 @@ public struct NativeImage: Hashable, Sendable {
     public let path: String
     package let lease: RuntimeImageLease
 
+    /// Returns whether both handles refer to the same load of an image.
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.identity == rhs.identity }
+    /// Hashes the identity of this load of the image.
     public func hash(into hasher: inout Hasher) { hasher.combine(identity) }
 
     package init(identity: NativeImageIdentity, path: String, lease: RuntimeImageLease) {
@@ -308,7 +314,7 @@ package enum FrameworkImages {
 
 /// A native symbol together with the image that keeps its address valid.
 ///
-/// Resolution establishes the containing storage and image identity. It does not establish a function signature, object layout, or ownership convention. See <doc:SymbolLookup> for lookup precedence and lifetime rules.
+/// Lookup checks the image and the kind of storage at the symbol's address. Before using the address, verify the function signature or data layout and the ownership rules. See [Symbol lookup](https://lynns-lab.github.io/ABIBridge/documentation/abibridge/symbollookup) for lookup precedence and lifetime.
 public struct ResolvedSymbol: Sendable {
     /// The symbol metadata source used for this result.
     public enum Source: String, Sendable {

@@ -1,6 +1,8 @@
 # Calling native Swift async implementations
 
-Resolve an async function with its native function metatype, then await ``NativeSwiftFunction``:
+Match the native function's isolation convention and await its result.
+
+For an `@concurrent` function, include the attribute in the requested signature.
 
 ```swift
 let load = try await ABIRuntime.shared.resolve(.swift(.function(

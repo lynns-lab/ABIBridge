@@ -25,21 +25,24 @@ private enum PublishedSwiftCode {
     }
 }
 
-/// A captured previous function with the source request's supplied Swift ABI. It calls the captured entry directly, bypassing the replaced import slot. The entry may itself be compiler-instrumented or interposed.
+/// A function implementation captured before replacement.
+///
+/// Calling this handle bypasses the replaced import slot and uses the original request's Swift ABI. The captured entry may already include instrumentation or another replacement.
 public struct NativeSwiftFunctionImplementation<Signature>: Sendable {
     private let function: NativeSwiftFunction<Signature>
-    /// The declaration whose importing reference was captured, not the name of an implementation installed earlier by another writer.
+    /// The declaration selected for replacement, even if another implementation was already installed.
     public var declaration: NativeDeclaration { function.declaration }
     init(_ prototype: NativeSwiftFunction<Signature>, _ entry: RuntimeImplementation) {
         function = prototype.capturing(entry)
     }
-    /// Invokes the captured code with the original function's supplied contract. The caller satisfies the function's ABI, ownership and isolation rules.
+    /// Calls the captured entry directly using the original function's ABI, ownership, and isolation rules.
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result where Signature == (repeat each Argument) throws(Failure) -> Result {
         try unsafe function.unsafeInvoke(repeat each values)
     }
 
+    /// Calls the captured entry directly with the original function's ABI and isolation requirements.
     @unsafe public func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
     ) throws -> Result
@@ -48,7 +51,7 @@ public struct NativeSwiftFunctionImplementation<Signature>: Sendable {
     }
 }
 
-/// A previous member implementation with the original receiver contract. This does not redispatch the member or discover a different receiver layout.
+/// A captured member implementation that uses the original method's receiver layout.
 public struct NativeSwiftMethodImplementation<Signature>: Sendable {
     private let method: NativeSwiftMethod<Signature>
     /// The declaration whose reference was captured; not an inferred code identity.
@@ -64,6 +67,7 @@ public struct NativeSwiftMethodImplementation<Signature>: Sendable {
         try unsafe method.unsafeInvoke(on: receiver, repeat each values)
     }
 
+    /// Calls the captured implementation directly on `receiver` without dispatching the method again.
     @unsafe public func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: Receiver,
         _ values: repeat each Argument
@@ -79,6 +83,7 @@ public struct NativeSwiftMethodImplementation<Signature>: Sendable {
         try unsafe method.unsafeInvoke(on: &receiver, repeat each values)
     }
 
+    /// Calls the captured implementation and writes changes back to `receiver`.
     @unsafe public func unsafeInvoke<Receiver, Result, Failure: Error, each Argument>(
         on receiver: inout Receiver,
         _ values: repeat each Argument
@@ -91,7 +96,13 @@ public struct NativeSwiftMethodImplementation<Signature>: Sendable {
 /// A compiled replacement could not complete every requested pointer operation. The plan remains available for inspecting each slot and retrying restoration.
 public struct NativeSwiftReplacementError: Error, Sendable {
     /// Which explicit operation failed.
-    public enum Operation: Sendable { case install, restore }
+    public enum Operation: Sendable {
+        /// Publishing the replacement.
+        case install
+        /// Restoring the previous implementation or its page protections.
+        case restore
+    }
+    /// The operation that failed. Inspect the plan's slots for the outcome of each write.
     public let operation: Operation
     /// Slot indexes that failed publication or restoration. Rollback failures remain visible in the plan's slot snapshots too.
     public let failedIndices: [Int]

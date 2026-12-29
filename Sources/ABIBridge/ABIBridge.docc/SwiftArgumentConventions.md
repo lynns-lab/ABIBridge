@@ -1,6 +1,6 @@
 # Passing inout and owned Swift arguments
 
-Describe each native Swift parameter's convention with a typed argument wrapper. Synchronous and async function, method, and initializer lookups use the same wrappers.
+Use argument wrappers to borrow, transfer, or mutate a Swift value during a native call.
 
 ## Mutate a typed buffer
 

@@ -140,12 +140,14 @@ public struct NativeDeclaration: Sendable, Hashable {
         self.nameForm = nameForm
     }
 
+    /// Returns whether the names match byte for byte and the language, storage kind, and name form agree.
     public static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.language == rhs.language, lhs.kind == rhs.kind, lhs.nameForm == rhs.nameForm
         else { return false }
         return NativeSymbolSpelling(lhs.name) == NativeSymbolSpelling(rhs.name)
     }
 
+    /// Hashes the original UTF-8 spelling, language, storage kind, and name form.
     public func hash(into hasher: inout Hasher) {
         hasher.combine(language)
         hasher.combine(kind)
@@ -242,7 +244,9 @@ public enum ABIResolutionError: Error, Sendable, Hashable {
             case signature
             /// A zero-based explicit argument, excluding an implicit receiver.
             case argument(Int)
+            /// The return type or its calling convention.
             case result
+            /// The number of explicit arguments.
             case argumentCount
             /// The implicit receiver, `self`.
             case receiver
@@ -250,12 +254,14 @@ public enum ABIResolutionError: Error, Sendable, Hashable {
 
         /// The original request, when the failure occurred during declaration lookup.
         public let declaration: NativeDeclaration?
+        /// The part of the requested signature that failed to match.
         public let position: Position
         /// The caller's requested type or other signature requirement.
         public let expected: String
         /// Available native encodings, signature descriptions, or diagnostics.
         public let found: [String]
 
+        /// Creates a mismatch between a requested signature and the available native declarations.
         public init(
             declaration: NativeDeclaration? = nil,
             position: Position = .signature,

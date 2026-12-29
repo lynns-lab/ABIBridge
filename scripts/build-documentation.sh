@@ -30,7 +30,32 @@ task_symbol_graphs() {
   return 1
 }
 task_core_graphs=$(task_symbol_graphs ABIBridge)
+task_runtime_graphs=$(task_symbol_graphs ABIBridgeRuntime)
 task_swiftui_graphs=$(task_symbol_graphs ABIBridgeSwiftUI)
+
+# Swift omits comments on re-exported declarations. Keep their ABIBridge URLs
+# and use the original declaration's documentation from ABIBridgeRuntime.
+python3 - "$task_core_graphs" "$task_runtime_graphs" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+core, runtime = map(Path, sys.argv[1:])
+comments = {}
+for path in runtime.rglob("ABIBridgeRuntime.symbols.json"):
+    for symbol in json.loads(path.read_text())["symbols"]:
+        if "docComment" in symbol:
+            comments[symbol["identifier"]["precise"]] = symbol["docComment"]
+
+for path in core.rglob("ABIBridge.symbols.json"):
+    graph = json.loads(path.read_text())
+    for symbol in graph["symbols"]:
+        identifier = symbol["identifier"]["precise"]
+        if identifier in comments:
+            symbol.setdefault("docComment", comments[identifier])
+    path.write_text(json.dumps(graph))
+PY
+
 xcrun docc convert Sources/ABIBridge/ABIBridge.docc \
   --additional-symbol-graph-dir "$task_core_graphs" \
   --fallback-display-name ABIBridge \

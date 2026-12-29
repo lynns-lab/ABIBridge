@@ -13,6 +13,7 @@ public struct NativeObjCException: Error, Sendable, CustomStringConvertible {
     /// The call stack where the exception was raised.
     public let callStackSymbols: [String]
 
+    /// The exception name and reason, with `(no reason)` when no reason was supplied.
     public var description: String { name + ": " + (reason ?? "(no reason)") }
 
     init(_ error: NSError) {

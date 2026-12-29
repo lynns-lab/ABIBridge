@@ -340,13 +340,18 @@ extension NativeSwiftClosure {
         ).encoded()
     }
 
-    /// Creates an async callback that preserves the native caller's task and isolation. The Sendable body may escape and be called concurrently. Native code receives its declared errors. Native entry preparation occurs on the first invocation or publication. An awaited first invocation prepares its ABI and entry on a worker, then binds its context on the caller's executor.
+    /// Creates an async callback that preserves the native caller's task and isolation.
+    ///
+    /// Native code can retain the `@Sendable` body, invoke it concurrently, and receive its declared errors. The bridge prepares the entry point when first called or passed to native code. An awaited first call prepares the entry point on a worker and binds the context on the caller's executor.
     public init<Result, Failure: Error, each Argument>(
         _ body: @escaping @Sendable (repeat each Argument) async throws(Failure) -> Result
     ) throws where Signature == (repeat each Argument) async throws(Failure) -> Result {
         try self.init(asyncBody: body)
     }
 
+    /// Creates an async `@Sendable` callback that preserves the caller's isolation.
+    ///
+    /// Native code can retain the callback and invoke it concurrently.
     @_disfavoredOverload
     public init<Result, Failure: Error, each Argument>(
         _ body: @escaping @Sendable (repeat each Argument) async throws(Failure) -> Result
@@ -362,6 +367,9 @@ extension NativeSwiftClosure {
         try self.init(asyncBody: body)
     }
 
+    /// Creates an async `@Sendable` callback with the `@concurrent` calling convention.
+    ///
+    /// Native code can retain the callback and invoke it concurrently.
     @_disfavoredOverload
     public init<Result, Failure: Error, each Argument>(
         _ body: @escaping @Sendable (repeat each Argument) async throws(Failure) -> Result
@@ -373,12 +381,14 @@ extension NativeSwiftClosure {
 
     // Swift 6.4.4 crashes when a concrete tuple argument crosses an async parameter
     // pack. Keep single-argument callback construction generic at this boundary.
+    /// Creates a one-argument async callback that preserves the caller's isolation.
     public init<Result, Failure: Error, Argument>(
         _ body: @escaping @Sendable (Argument) async throws(Failure) -> Result
     ) throws where Signature == (Argument) async throws(Failure) -> Result {
         try self.init(asyncBody: body)
     }
 
+    /// Creates a one-argument `@Sendable` async callback that preserves the caller's isolation.
     @_disfavoredOverload
     public init<Result, Failure: Error, Argument>(
         _ body: @escaping @Sendable (Argument) async throws(Failure) -> Result
@@ -386,6 +396,7 @@ extension NativeSwiftClosure {
         try self.init(asyncBody: body)
     }
 
+    /// Creates a one-argument async callback with the `@concurrent` calling convention.
     @_disfavoredOverload
     public init<Result, Failure: Error, Argument>(
         _ body: @escaping @Sendable (Argument) async throws(Failure) -> Result
@@ -393,6 +404,7 @@ extension NativeSwiftClosure {
         try self.init(asyncBody: body)
     }
 
+    /// Creates a one-argument `@Sendable` async callback with the `@concurrent` calling convention.
     @_disfavoredOverload
     public init<Result, Failure: Error, Argument>(
         _ body: @escaping @Sendable (Argument) async throws(Failure) -> Result
@@ -738,7 +750,9 @@ extension NativeSwiftClosure {
     // decomposes Signature into a parameter pack. Transparent entry thunks keep
     // that requirement out of the implementation frame, including in Debug builds.
 
-    /// Awaits the native closure on the original task. Missing ABI and entry preparation run on a worker; captured contexts and native invocation remain in the caller's isolation domain. Native failures use NativeSwiftError. The caller satisfies the native signature's ABI, ownership, and actor/thread requirements.
+    /// Awaits the native closure on the calling task.
+    ///
+    /// The first call may prepare the entry point on a worker. The captured context stays in the caller's isolation domain. Honor the native ABI, ownership, and actor requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -747,6 +761,9 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values)
     }
 
+    /// Awaits the native closure on the caller's task.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -764,6 +781,9 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values)
     }
 
+    /// Awaits the native closure using its `@concurrent` convention.
+    ///
+    /// Match the native ABI, ownership, and isolation requirements. The bridge wraps native errors in ``NativeSwiftError``.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Result, Failure: Error, each Argument>(
         _ values: repeat each Argument
@@ -783,7 +803,7 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values)
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active, including while the body suspends.
+    /// Passes the closure's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
@@ -793,7 +813,7 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active, including while the body suspends.
+    /// Passes the closure's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
@@ -803,7 +823,7 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active, including while the body suspends.
+    /// Passes the `@concurrent` closure's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
@@ -813,7 +833,7 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active, including while the body suspends.
+    /// Passes the `@concurrent` closure's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @unsafe public nonisolated(nonsending) func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(
         _ values: repeat each Argument,
@@ -823,7 +843,7 @@ extension NativeSwiftClosure {
         try unsafe await invokeAsync(repeat each values, withResult: body)
     }
 
-    /// Uses the native result while its return storage and input lifetimes remain active, including while the body suspends.
+    /// Passes the `MainActor` closure's result to `body` as a borrow that remains valid across suspension.
     @_transparent
     @MainActor
     @unsafe public func unsafeInvoke<Output: ~Copyable, Failure: Error, each Argument>(

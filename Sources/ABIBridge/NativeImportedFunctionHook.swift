@@ -3,20 +3,24 @@ import ABIBridgeCore.Backend
 import Foundation
 import Darwin
 
-/// A continuation valid only during this callback and on its incoming thread. `proceed` calls the next registered callback and then this slot's predecessor; it does not call the imported symbol again. Escaping this value does not keep its invocation alive. Native arguments and pointer results remain borrowed.
+/// The next step in an imported function call, valid on the calling thread until the callback returns.
+///
+/// `proceed` calls the next callback or the captured implementation. Saving the continuation doesn't extend the call or the lifetime of borrowed arguments and pointer results.
 public struct NativeImportedFunctionInvocation<Result, each Argument>: CustomStringConvertible {
     fileprivate let frame: FunctionCallbackFrame
     fileprivate let callSignature: FunctionCallbackSignature<Result, repeat each Argument>
 
-    /// The declaration used for registration, excluding any claim about an already interposed predecessor. This value outlives the callback.
+    /// The declaration requested at registration, which remains available after the callback returns.
+    ///
+    /// A previous replacement may have changed the implementation at that address.
     public let declaration: NativeDeclaration
 
-    /// The Swift function type supplied at registration, excluding the receiver and other hidden arguments. It is not an inferred native signature.
+    /// The function type supplied at registration, excluding any hidden arguments.
     public var signature: ((repeat each Argument) -> Result).Type {
         ((repeat each Argument) -> Result).self
     }
 
-    /// Cached declaration and supplied signature, without reading native state or formatting argument objects. Available after callback expiry too.
+    /// The registered declaration and signature, available even after the callback returns.
     public let description: String
 
     /// Calls the next implementation with the supplied arguments. A later callback error preserves the most recently completed continuation result.
@@ -27,13 +31,21 @@ public struct NativeImportedFunctionInvocation<Result, each Argument>: CustomStr
     }
 }
 
-/// Owns an imported-function registration across the selected loaded images. Later registrations wrap earlier ones. In-flight calls retain snapshots; invalidation affects future calls and never overwrites another writer. Published entries and their image/code leases remain process-lived, including empty pass-through entries. Callback captures are released independently.
+/// A callback registration for an imported function in one or more loaded images.
+///
+/// Later registrations wrap earlier ones. Invalidation affects future calls and leaves other writers' changes intact. Active calls keep their callbacks until they return.
+///
+/// Published entry points keep their code and images loaded for the life of the process, even when they pass calls straight through. Callback captures can be released independently.
 public final class NativeImportedFunctionHook: @unchecked Sendable {
     /// A slot's copied state and installation/rollback outcomes.
     public struct Slot: Sendable {
+        /// The address of the import pointer.
         public let address: UInt
+        /// The registration state and pointer ownership at the time of inspection.
         public let status: NativeHookSlotStatus
+        /// The result of installing the dispatcher in this slot.
         public let mutation: NativePointerSlotMutation
+        /// The result of rolling back this slot after an installation failure.
         public let rollback: NativePointerSlotMutation
     }
     let handle: OpaquePointer
@@ -56,13 +68,16 @@ public final class NativeImportedFunctionHook: @unchecked Sendable {
             )
         }
     }
-    /// Idempotently removes this callback without waiting for incoming calls. Does not restore import pointers or free published callable storage.
+    /// Removes the callback from future calls without waiting for active calls.
+    ///
+    /// Repeated calls have no effect. The import pointers and published entry points stay in place.
     public func invalidate() { ABIInvalidateImportedHook(handle) }
     deinit { ABIReleaseImportedHook(handle) }
 }
 
 /// Preserves the original install failure, failed slot and any partial effects.
 public struct NativeImportedHookInstallationError: Error {
+    /// The error that interrupted installation, before any rollback attempt.
     public let underlyingError: any Error
     /// Nil for declaration/signature preparation failure before a slot is selected.
     public let failedIndex: Int?

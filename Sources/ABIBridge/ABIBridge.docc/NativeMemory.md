@@ -1,6 +1,6 @@
 # Reading native memory
 
-Copy an explicitly bounded current-process range without directly dereferencing speculative addresses.
+Read a bounded range of bytes in the current process and inspect any partial result.
 
 ## Read a region
 

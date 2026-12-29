@@ -102,7 +102,9 @@ public final class NativeSwiftBorrowedValue {
         self.borrow = borrow
     }
 
-    /// Copies the native value into an independent owner while the borrow is active. The native type must be Copyable and Escapable.
+    /// Returns an owned copy that can outlive this borrow.
+    ///
+    /// Copy the value while the borrow is active. The native type must conform to `Copyable` and `Escapable`.
     public func copy() throws -> NativeSwiftValue {
         try borrow.withAddress { try NativeSwiftValue.copy(from: $0, type: type) }
     }

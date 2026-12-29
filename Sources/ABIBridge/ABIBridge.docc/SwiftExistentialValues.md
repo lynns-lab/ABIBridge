@@ -1,6 +1,6 @@
 # Passing Swift existential values
 
-Use Any or an imported protocol existential in the existing function metatype. Swift constructs and manages the container, including its dynamic type and protocol witnesses.
+Use `Any` or an imported protocol existential in the function type and let Swift manage its runtime container.
 
 For a loaded module declaring `func echo(_ value: any Summary) -> any Summary`:
 

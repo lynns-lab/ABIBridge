@@ -32,14 +32,20 @@ extension ABIRuntime {
 extension ABIRuntime {
     /// Copies lazy-load dependency diagnostics on a worker queue.
     ///
-    /// This has the same observation and ownership contract as `resolveLazyLibrariesAndWait(in:)`. No dependency is loaded by this inspection.
+    /// The copied records can outlive the image. Reading them doesn't load dependencies. A malformed payload leaves individual fields unavailable.
+    ///
+    /// - Throws: ``ABIResolutionError/metadataUnavailable(_:)`` if the header or command table is unreadable.
     public func resolveLazyLibraries(
         in image: NativeImage
     ) async throws -> [NativeLazyLibrary] {
         try await NativePreparation.run { try self.resolveLazyLibrariesAndWait(in: image) }
     }
 
-    /// Reads lazy-load metadata from a thin Mach-O file on a worker queue.
+    /// Reads lazy-load metadata from a thin Mach-O file on a worker.
+    ///
+    /// The file stays unloaded. Its records can't tell you which libraries are initialized in the running process.
+    ///
+    /// - Throws: A file-reading error or ``ABIResolutionError/metadataUnavailable(_:)`` for an invalid or universal binary.
     public func resolveLazyLibraries(
         inFileAt url: URL
     ) async throws -> [NativeLazyLibrary] {

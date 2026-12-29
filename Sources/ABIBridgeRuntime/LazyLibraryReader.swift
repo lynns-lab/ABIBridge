@@ -9,7 +9,9 @@ import MachOKit
 public struct NativeLazySymbol: Sendable {
     /// The exact recorded spelling, or nil for an unreadable string.
     public let rawName: String?
-    /// A demangled Swift/C++ name, or the original name without a Mach-O underscore. Nil means that the recorded string could not be read.
+    /// The demangled Swift or C++ name, or the original name without its Mach-O prefix.
+    ///
+    /// An unreadable name is `nil`.
     public let name: String?
 
     package init(rawName: String?) {
@@ -24,7 +26,7 @@ public struct NativeLazySymbol: Sendable {
 
 /// Copied diagnostics for one `LC_LAZY_LOAD_DYLIB_INFO` command.
 ///
-/// Optional fields represent unavailable metadata. An empty symbols array means the command records no symbols; nil means the array could not be read. Results contain no borrowed addresses and may outlive their source image.
+/// An empty `symbols` array means the command records no symbols. A `nil` array means the bridge could not read it. The copied data can outlive its source image.
 public struct NativeLazyLibrary: Sendable {
     /// Byte offset of the command from its Mach-O header.
     public let commandOffset: UInt64
@@ -34,7 +36,7 @@ public struct NativeLazyLibrary: Sendable {
     public let isOptional: Bool?
     /// Whether symbols were prebound, independently of library initialization.
     public let areSymbolsPrebound: Bool?
-    /// Whether dyld's live initialized flag was nonzero when copied. Always nil for file inspection; disk contents cannot establish live state.
+    /// Whether dyld marked the live library as initialized, or `nil` for a file or an unreadable flag.
     public let isInitialized: Bool?
     /// Symbol names in their recorded order. Individual unreadable strings have nil names.
     public let symbols: [NativeLazySymbol]?

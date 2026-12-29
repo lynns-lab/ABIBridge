@@ -1,6 +1,6 @@
 # Migrating resolution, Swift calls, and values
 
-Describe Swift and Objective-C declarations with requests, choose async or synchronous resolution explicitly, then update earlier Swift callable and value handles to complete signatures, declaration-ordered generic arguments, and the shared runtime value interface.
+Update older lookup and invocation code to use typed requests and explicit synchronous or asynchronous resolution.
 
 ## Use requests for type and key-path lookup
 

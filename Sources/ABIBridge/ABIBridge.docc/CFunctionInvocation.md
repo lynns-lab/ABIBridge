@@ -48,7 +48,9 @@ let getPID = try await runtime.resolve(request)
 let value = try unsafe getPID.unsafeInvoke()
 ```
 
-`.c(...)` selects C linker-name lookup; `.cxx(...)` selects a demangled C++ free or static function. Both wrap a ``NativeFunctionRequest`` when using `as:` and return the existing ``NativeFunction`` handle. The name, function metatype, and typed `variadicFrom:` belong to the inner `.function(...)` declaration. Keep image selection and `loading:` on `resolve` or `resolveAndWait`. Both `in: ImageSelector` and `in: NativeImage` are supported; omitted scope searches `.automatic`, and loading defaults to `.ifNeeded`.
+Use `.c(...)` for a C linker name or `.cxx(...)` for a demangled C++ free or static function. With `as:`, both forms wrap a ``NativeFunctionRequest`` and resolve to a ``NativeFunction``. Pass the name, function type, and optional `variadicFrom:` index to `.function(...)`.
+
+Choose an image when you resolve the request. The defaults are `in: .automatic` and `loading: .ifNeeded`. To restrict the search to an image you already hold, pass `in: .image(image)`. See <doc:ImageLoading>.
 
 Request creation performs no lookup or ABI preparation. Requests can cross isolation boundaries because their declarations are `Sendable`; invocation must still obey the native function's execution and memory-access requirements. Saving a request does not cache a handle. Retain the resolved handle for repeated calls; existing cache controls follow <doc:SymbolLookup#Cache-and-loader-lifetime>.
 

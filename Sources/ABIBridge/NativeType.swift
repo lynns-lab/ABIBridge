@@ -144,11 +144,13 @@ public struct NativeType: Sendable, Hashable {
             }
     }
 
+    /// Returns whether both types have the same name, representation, size, alignment, and fields.
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.name == rhs.name && lhs.representation == rhs.representation
             && lhs.size == rhs.size && lhs.alignment == rhs.alignment && lhs.fields == rhs.fields
     }
 
+    /// Hashes the type's name, representation, layout, and fields.
     public func hash(into hasher: inout Hasher) {
         hasher.combine(name)
         hasher.combine(representation)

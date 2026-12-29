@@ -1,10 +1,12 @@
 # Calling Swift generics
 
-Bind a declaration's type parameters with `genericArguments:` and pass its concrete callable signature with `as:`. The same binding model supports free functions, generic types, and members that introduce their own type parameters.
+Bind generic arguments to a Swift function, type, or member before calling it.
 
 ## Bind a generic function
 
-For a provider declaring `func run<T>(_ apply: () -> T) -> T`, use its qualified name and argument labels:
+Pass the concrete function type with `as:` and supply the type arguments in declaration order with `genericArguments:`.
+
+For a provider declaring `func run<T>(_ apply: () -> T) -> T`, use its qualified name and argument labels.
 
 ```swift
 let run = try ABIRuntime.shared.resolveAndWait(.swift(.function(

@@ -8,7 +8,9 @@
 
 namespace abi_bridge {
 
-/// A concrete C/C++ function signature, lowered by the consumer's compiler. Use ordinary function types for fixed and variadic signatures. A handle may outlive its runtime. The caller keeps argument values alive and meets the target's thread and synchronization requirements.
+/// A C or C++ function with a signature compiled by the caller.
+///
+/// Use an ordinary function type for a fixed or variadic signature. The handle can outlive its runtime. Keep the arguments alive for each call and meet the target's thread and synchronization requirements.
 template <typename Signature> class function;
 
 namespace detail {

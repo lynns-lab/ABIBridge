@@ -6,7 +6,7 @@
 
 namespace abi_bridge {
 
-/// Stable package identity used by native consumers and fixture checks.
+/// The name of the native ABIBridgeCore module.
 inline constexpr std::string_view package_name = "ABIBridgeCore";
 
 } // namespace abi_bridge

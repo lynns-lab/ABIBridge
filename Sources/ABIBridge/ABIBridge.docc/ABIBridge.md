@@ -1,10 +1,12 @@
 # ``ABIBridge``
 
-Resolve native declarations and call or intercept native code on Apple platforms.
+Look up Swift, Objective-C, C, and C++ declarations by name and call them from Swift.
 
 ## Overview
 
-Find native declarations by source-level name and invoke them with Swift types and values. Start with <doc:SymbolsAndImages> for lookup, or choose a language below to prepare a call.
+Use ``ABIRuntime`` to resolve a declaration once and reuse its handle for subsequent calls. If you only need the symbol's address or containing image, start with <doc:SymbolLookup>.
+
+To call native code, choose the declaration's language below. Match its calling convention, ownership, and isolation requirements before using `unsafeInvoke`.
 
 ## Topics
 

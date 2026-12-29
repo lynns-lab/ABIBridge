@@ -15,7 +15,9 @@ extension ABIRuntime {
 
     /// Copies loaded-image metadata on a worker queue while the caller suspends.
     ///
-    /// This has the same ownership and failure contract as `resolveImageMetadataAndWait(in:)`. Neither form requires earlier preparation.
+    /// The result retains the image and uses addresses in the current process. If the image has no function-start command, `functionStartAddresses` is `nil`.
+    ///
+    /// - Throws: ``ABIResolutionError/metadataUnavailable(_:)`` if required metadata or a present function-start table is unreadable or malformed, or an address can't be represented.
     public func resolveImageMetadata(
         in image: NativeImage
     ) async throws -> NativeImageMetadata {

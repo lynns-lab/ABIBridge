@@ -59,15 +59,15 @@ public struct NativeObjCHookRequest {
     let validate: () throws -> ObjCHookValidation
     let install: (ABIRuntime) throws -> NativeObjCMethodHook
 
-    /// Describes an ordinary method hook using the direct installation contract.
+    /// Describes a method hook to install alongside other Objective-C hooks.
     ///
     /// - Parameters:
-    ///   - type: The requested class.
-    ///   - request: The selector, explicit arguments, result, and ownership. Hooks require a fixed nonthrowing signature.
-    ///   - classMethod: Whether this describes a metaclass method.
-    ///   - owner: Optional lifetime owner for the first published fallback.
-    ///   - onFailure: Synchronous callback/conversion error handler.
-    ///   - body: The typed callback and scoped continuation.
+    /// - type: The requested class.
+    /// - request: The selector, explicit arguments, result, and ownership. Hooks require a fixed nonthrowing signature.
+    /// - classMethod: Whether this describes a metaclass method.
+    /// - owner: Optional lifetime owner for the first published fallback.
+    /// - onFailure: Synchronous callback/conversion error handler.
+    /// - body: The typed callback and scoped continuation.
     @unsafe public static func method<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on type: AnyClass,
@@ -108,7 +108,9 @@ public struct NativeObjCHookRequest {
         )
     }
 
-    /// Describes dedicated initializer preparation and postprocessing. Parameters and unsafe requirements match `ABIRuntime.hookInitializer`.
+    /// Describes how to change initializer arguments and handle the object returned by the initializer.
+    ///
+    /// Use the same ownership and lifetime rules as `ABIRuntime.hookInitializer`.
     @unsafe public static func initializer<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on type: AnyClass,
@@ -149,7 +151,9 @@ public struct NativeObjCHookRequest {
             }
         )
     }
-    /// Describes a weak identity-filtered ordinary instance hook. The request retains its object until the request is released; the installed registration itself uses weak identity, just like `NativeObject.hookCalls`.
+    /// Describes a method hook that runs only for the given object.
+    ///
+    /// The request retains the object. After installation, the hook holds a weak reference, as with `NativeObject.hookCalls`.
     @unsafe public static func objectMethod<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on object: AnyObject,
@@ -187,7 +191,9 @@ public struct NativeObjCHookRequest {
         )
     }
 
-    /// Describes a method callback with the direct MainActor-hook contract. Preparation itself does not execute the callback or infer future isolation.
+    /// Describes a callback for a method whose callers must enter on `MainActor`.
+    ///
+    /// The caller supplies this isolation requirement. Preparation doesn't run the callback.
     @unsafe @MainActor public static func mainActorMethod<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on type: AnyClass,
@@ -242,7 +248,7 @@ public struct NativeObjCHookRequest {
         )
     }
 
-    /// Describes initializer phases with the direct MainActor-initializer contract.
+    /// Describes an initializer hook whose callers must enter on `MainActor`.
     @unsafe @MainActor public static func mainActorInitializer<Result, each Argument>(
         _ request: NativeRequest<NativeObjCMethodRequest<Result, repeat each Argument>>,
         on type: AnyClass,
@@ -298,15 +304,22 @@ public struct NativeObjCHookRequest {
 
 /// Failure of a coordinated Objective-C hook installation.
 public struct NativeObjCHookInstallationError: Error {
-    /// Preparation publishes nothing. Activation revalidates and installs in order.
-    public enum Phase: Sendable { case preparation, activation }
+    /// The stage of a coordinated installation.
+    public enum Phase: Sendable {
+        /// Validating the requests before installing any hooks.
+        case preparation
+        /// Rechecking and installing each hook in request order.
+        case activation
+    }
     /// Zero-based index in the original request array.
     public let failedIndex: Int
     /// The phase that failed.
     public let phase: Phase
     /// The original lookup, declaration, ownership, or installation failure.
     public let underlyingError: any Error
-    /// Earlier registrations created by this operation, already invalidated. Their status remains readable. Published dispatchers and subclass-local pass-through method entries may remain; rollback is logical, not structural.
+    /// Hooks this operation installed and then invalidated after a later request failed.
+    ///
+    /// You can still inspect their status. Dispatchers and pass-through methods added to subclasses may remain installed.
     public let invalidatedHooks: [NativeObjCMethodHook]
 }
 

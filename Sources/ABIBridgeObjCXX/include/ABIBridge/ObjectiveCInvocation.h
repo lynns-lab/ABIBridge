@@ -35,9 +35,13 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const ABIObjCExceptionNameKey;
 FOUNDATION_EXPORT NSErrorUserInfoKey const ABIObjCExceptionReasonKey;
 FOUNDATION_EXPORT NSErrorUserInfoKey const ABIObjCExceptionCallStackKey;
 
-/// Captures a concrete IMP using an existing object or class as a prototype, without retaining that receiver. Validates concrete encodings and retains the class and discoverable implementation images. Capture runs dynamic method resolution; subsequent calls do not redispatch replacements or subclass overrides.
+/// Captures an Objective-C method implementation without retaining the prototype receiver.
 ///
-/// The signature does not establish native ownership. Options override method-family inference with borrowed or transferred results/receiver references and zero-based consumed parameters. Missing declarations report ABIFailureDeclarationNotFound; forwarded-only declarations report ABIFailureUnsupportedDeclaration; incompatible encodings report ABIFailureSignatureMismatch. Returns an owned implementation or null with an NSError in ABIObjCInvocationErrorDomain. Application Objective-C exceptions propagate normally.
+/// Capture runs dynamic method resolution, checks the encodings, and retains the class and any discoverable implementation images. Later calls use the captured IMP even if a subclass overrides the method or the implementation changes.
+///
+/// Use the options to override method-family ownership for results, receivers, and zero-based consumed parameters. The signature alone doesn't describe ownership.
+///
+/// Success returns an owned implementation. Failure returns null and an `NSError` in `ABIObjCInvocationErrorDomain`. Missing methods report `ABIFailureDeclarationNotFound`, forwarding-only methods report `ABIFailureUnsupportedDeclaration`, and incompatible encodings report `ABIFailureSignatureMismatch`. Objective-C exceptions during capture propagate to the caller.
 FOUNDATION_EXPORT ABIObjCImplementation * _Nullable ABICopyObjCImplementation(
     id prototype, SEL selector,
     const ABIObjCSignature *signature, ABIObjCMethodOptions options,

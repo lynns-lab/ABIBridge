@@ -4,7 +4,7 @@ import ABIBridgeCore
 ///
 /// Preparation captures the current implementation without changing dispatch. Initialize replacement-owned state before calling `install()`. Restore explicitly: releasing the plan does not undo a potentially fallible mutation. Published and captured code owners remain retained for process lifetime. See <doc:SwiftVirtualReplacements> for dispatch and inheritance boundaries.
 public final class NativeSwiftVirtualReplacement<Implementation> {
-    /// The same observation states used by compiled importing replacements.
+    /// The current state of the selected class or witness table entry.
     public typealias Status = NativeSwiftImportedReplacement<Implementation>.Status
     private let plan: NativeSwiftImportedReplacement<Implementation>
     init(
@@ -78,9 +78,9 @@ extension NativeSwiftMethod {
 
     /// Prepares an uninstalled class-method replacement without blocking the caller's executor.
     ///
-    /// Descriptor lookup and predecessor capture run on a worker. ABI, receiver, ownership, and publication requirements match prepareVirtualReplacementAndWait.
+    /// A worker locates the entry and captures its current implementation. The replacement must accept every call that can reach the slot. See <doc:SwiftVirtualReplacements>.
     /// - Returns: An uninstalled plan with the captured typed predecessor.
-    /// - Throws: The same lookup, layout, and capture errors as synchronous preparation.
+    /// - Throws: An error if lookup fails, the layout is unsupported, or the current implementation cannot be captured.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -98,6 +98,9 @@ extension NativeSwiftMethod {
         try await _prepareVirtualReplacement(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on the calling thread without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @unsafe
     public func prepareVirtualReplacementAndWait<
         Result,
@@ -114,6 +117,9 @@ extension NativeSwiftMethod {
         try unsafe _prepareVirtualReplacementAndWait(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on a worker without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -131,6 +137,9 @@ extension NativeSwiftMethod {
         try await _prepareVirtualReplacement(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on the calling thread without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @unsafe
     public func prepareVirtualReplacementAndWait<
         Result,
@@ -147,6 +156,9 @@ extension NativeSwiftMethod {
         try unsafe _prepareVirtualReplacementAndWait(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on a worker without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -164,6 +176,9 @@ extension NativeSwiftMethod {
         try await _prepareVirtualReplacement(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on the calling thread without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @unsafe
     public func prepareVirtualReplacementAndWait<
         Result,
@@ -180,6 +195,9 @@ extension NativeSwiftMethod {
         try unsafe _prepareVirtualReplacementAndWait(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on a worker without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -266,9 +284,9 @@ extension NativeSwiftFunction {
 
     /// Prepares an uninstalled class-member replacement without blocking the caller's executor.
     ///
-    /// Descriptor lookup and predecessor capture run on a worker. ABI, receiver, ownership, and publication requirements match prepareVirtualReplacementAndWait.
+    /// A worker locates the entry and captures its current implementation. The replacement must accept every call that can reach the slot. See <doc:SwiftVirtualReplacements>.
     /// - Returns: An uninstalled plan with the captured typed predecessor.
-    /// - Throws: The same lookup, layout, and capture errors as synchronous preparation.
+    /// - Throws: An error if lookup fails, the layout is unsupported, or the current implementation cannot be captured.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -286,6 +304,9 @@ extension NativeSwiftFunction {
         try await _prepareVirtualReplacement(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on the calling thread without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @unsafe
     public func prepareVirtualReplacementAndWait<
         Result,
@@ -302,6 +323,9 @@ extension NativeSwiftFunction {
         try unsafe _prepareVirtualReplacementAndWait(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on a worker without installing the replacement.
+    ///
+    /// The original signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -319,6 +343,9 @@ extension NativeSwiftFunction {
         try await _prepareVirtualReplacement(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on the calling thread without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @unsafe
     public func prepareVirtualReplacementAndWait<
         Result,
@@ -335,6 +362,9 @@ extension NativeSwiftFunction {
         try unsafe _prepareVirtualReplacementAndWait(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on a worker without installing the replacement.
+    ///
+    /// The replacement signature is `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<
@@ -352,6 +382,9 @@ extension NativeSwiftFunction {
         try await _prepareVirtualReplacement(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on the calling thread without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @unsafe
     public func prepareVirtualReplacementAndWait<
         Result,
@@ -368,6 +401,9 @@ extension NativeSwiftFunction {
         try unsafe _prepareVirtualReplacementAndWait(with: replacement, retaining: owner)
     }
 
+    /// Captures the class or witness table entry on a worker without installing the replacement.
+    ///
+    /// Both signatures are `@Sendable`. See <doc:SwiftVirtualReplacements> for ABI and lifetime requirements.
     @_transparent
     @unsafe
     public nonisolated(nonsending) func prepareVirtualReplacement<

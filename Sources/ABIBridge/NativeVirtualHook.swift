@@ -3,15 +3,17 @@ import Foundation
 
 /// The incoming subobject and a callback-scoped continuation. The receiver and other pointers remain borrowed; this value does not extend the native call.
 public struct NativeVirtualInvocation<Result, each Argument>: CustomStringConvertible {
-    /// The source declaration used for named selection; nil for explicit adapter entries. It does not identify an already interposed predecessor and its copied value remains usable after the callback ends.
+    /// The requested method declaration, or `nil` for a slot selected by an adapter.
+    ///
+    /// The declaration remains available after the callback returns. A previous replacement may have changed the implementation.
     public let declaration: NativeDeclaration?
 
-    /// The Swift function type supplied at registration, excluding the receiver and other hidden arguments. It is not an inferred native signature.
+    /// The function type supplied at registration, excluding any hidden arguments.
     public var signature: ((repeat each Argument) -> Result).Type {
         ((repeat each Argument) -> Result).self
     }
 
-    /// Cached declaration and supplied signature, without reading native state or formatting argument objects. Available after callback expiry too.
+    /// The registered declaration and signature, available even after the callback returns.
     public let description: String
 
     /// The exact incoming base-subobject pointer, without a complete-object cast.
@@ -38,18 +40,26 @@ public struct NativeVirtualInvocation<Result, each Argument>: CustomStringConver
     }
 }
 
-/// Owns one shared-table callback. Copies of the reference share registration. Later callbacks wrap earlier ones. In-flight calls retain immutable snapshots. Published callable storage, image leases and table owners remain process-lived; invalidation releases callback captures after the last active snapshot ends.
+/// A callback registration for a shared virtual table entry.
+///
+/// Later callbacks wrap earlier ones. Invalidation releases captured values after the last active call finishes. The published entry point retains its code, images, and table owners for the life of the process.
 public final class NativeVirtualHook: @unchecked Sendable {
     /// The selected slot's state and immutable installation/rollback effects.
     public struct Slot: Sendable {
+        /// The address of the virtual table slot.
         public let address: UInt
+        /// The registration state and pointer ownership at the time of inspection.
         public let status: NativeHookSlotStatus
+        /// The result of installing the dispatcher in this slot.
         public let mutation: NativePointerSlotMutation
+        /// The result of rolling back this slot after an installation failure.
         public let rollback: NativePointerSlotMutation
     }
     let handle: OpaquePointer
     init(_ handle: OpaquePointer) { self.handle = handle }
-    /// Nil if preparation failed before selecting a slot. Remains available after invalidation or external displacement; status is a point-in-time observation.
+    /// The slot's state when inspected, or `nil` if preparation failed before selecting a slot.
+    ///
+    /// You can still inspect the slot after invalidation or replacement by another writer.
     public var slot: Slot? {
         guard ABIVirtualHookHasEntry(handle) else { return nil }
         let status: NativeHookSlotStatus
@@ -73,6 +83,7 @@ public final class NativeVirtualHook: @unchecked Sendable {
 
 /// An install failure retaining any partial effects and rollback results.
 public struct NativeVirtualHookInstallationError: Error {
+    /// The error that interrupted installation, before any rollback attempt.
     public let underlyingError: any Error
     /// Invalidated registration; inspect its slot for partial publication/cleanup.
     public let registration: NativeVirtualHook

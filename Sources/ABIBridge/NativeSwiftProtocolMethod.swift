@@ -106,8 +106,7 @@ extension ABIRuntime {
 
     /// Creates a protocol value synchronously, waiting for lookup and ABI preparation.
     ///
-    /// This has the same requirement, isolation and lifetime contracts as
-    /// `makeSwiftProtocolValue(_:methods:in:loading:valueABIs:)`.
+    /// Supply one callback per synchronous instance method of the class-bound protocol. Each method must return `Void`. Callbacks run on the native caller's thread. The instance owns the callbacks, while the registered conformance lasts for the life of the process. See <doc:SwiftProtocolValues>.
     public func makeSwiftProtocolValueAndWait(
         _ protocolName: String,
         methods: [NativeSwiftProtocolMethod],
