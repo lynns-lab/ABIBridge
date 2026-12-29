@@ -435,6 +435,9 @@ final class SwiftClosureStorage {
     let value: ABISwiftClosureValue
     private let ownsContext: Bool
     let callbackFactory: SwiftClosureBodyFactory?
+    // A returned native closure can cross the bridge again. Its forwarding
+    // context owns the original call target, independently of the code lease.
+    let forwardingTarget: SwiftClosureStorage?
     let implementation: RuntimeImplementation
     let codeOwner: Any?
     let codeLifetime: SwiftValueCodeLifetime?
@@ -469,12 +472,14 @@ final class SwiftClosureStorage {
         ).map {
             Unmanaged<AnyObject>.fromOpaque($0).takeRetainedValue()
         }
-        callbackFactory = ABICopySwiftClosureCallbackBodyOwner(
+        let bodyOwner = ABICopySwiftClosureCallbackBodyOwner(
             implementation.function,
             value.context
         ).map {
-            Unmanaged<SwiftClosureBodyFactory>.fromOpaque($0).takeRetainedValue()
+            Unmanaged<AnyObject>.fromOpaque($0).takeRetainedValue()
         }
+        callbackFactory = bodyOwner as? SwiftClosureBodyFactory
+        forwardingTarget = bodyOwner as? SwiftClosureStorage
         codeOwner = (owner, implementation, callbackOwner)
         let callbackLifetime = (callbackOwner as? SwiftClosureCodeOwner)?.codeLifetime
         let images = implementation.image.map { [$0] } ?? []
@@ -1151,31 +1156,16 @@ final class SwiftNativeClosureAdapter: Sendable {
             context.value.function,
             source.discriminator
         )!
-        var didThrow = false
-        let success = arguments.encoded.addresses.withUnsafeBufferPointer { arguments in
-            if source.errorPlan != nil {
-                return ABIUnsafeInvokeSwiftThrowingCallInterface(
-                    interface.handle,
-                    function,
-                    result?.address ?? output,
-                    arguments.baseAddress,
-                    context.value.context,
-                    error ?? unusedError?.address,
-                    &didThrow,
-                    nil
-                )
-            }
-            return ABIUnsafeInvokeSwiftCallInterface(
-                interface.handle,
+        let didThrow = arguments.encoded.addresses.withUnsafeBufferPointer { arguments in
+            interface.forwardClosure(
                 function,
-                result?.address ?? output,
-                arguments.baseAddress,
-                context.value.context,
-                nil
+                context: context.value.context,
+                arguments: arguments.baseAddress,
+                result: result?.address ?? output,
+                error: error ?? unusedError?.address
             )
         }
         defer { withExtendedLifetime((context, arguments, unusedError)) {} }
-        precondition(success, "A prepared native reabstraction has a valid call frame.")
         arguments.finishInvocation()
         if !didThrow { initializeResult(result, at: output, context: context) }
         return didThrow

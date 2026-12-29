@@ -149,7 +149,7 @@ public struct NativeSwiftMethod<Signature>: Sendable {
     @unsafe private func invoke<Result, each Argument>(
         _ storage: NativeValueStorage, didInvoke: (() -> Void)? = nil, _ values: repeat each Argument
     ) throws -> Result {
-        guard case .synchronous(let call) = call else { preconditionFailure("A synchronous signature has a synchronous call plan.") }
+        let call = call.synchronousCall
         try call.values.requireIndependentResult()
         return try unsafe invoke(storage, didInvoke: didInvoke, repeat each values) {
             try call.values.decode($0, retaining: $1, retainingCode: $2)
@@ -160,7 +160,7 @@ public struct NativeSwiftMethod<Signature>: Sendable {
         _ storage: NativeValueStorage, didInvoke: (() -> Void)? = nil, _ values: repeat each Argument,
         processingResult: (NativeValueStorage, Any?, Any?) throws -> Output
     ) throws -> Output {
-        guard case .synchronous(let call) = call else { preconditionFailure("A synchronous signature has a synchronous call plan.") }
+        let call = call.synchronousCall
         defer { withExtendedLifetime(storage) {} }
         let context = try unsafe receiver.context(for: storage)
         // Typed and raw-pointer receivers need a separate +1. An owned runtime

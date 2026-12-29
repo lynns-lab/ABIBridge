@@ -43,15 +43,35 @@ final class SwiftThrowingClosureBody {
 final class SwiftClosureContext {
     let entry: RuntimeSwiftClosureCallbackOwner
     let body: SwiftThrowingClosureBody
+    let forwardingTarget: SwiftClosureStorage?
     var function: ABIUnmanagedFunction { entry.function }
     init(interface: RuntimeSwiftCallInterface, body: SwiftThrowingClosureBody) throws {
         entry = try interface.closureEntry()
         self.body = body
+        forwardingTarget = nil
     }
 
-    init(entry: RuntimeSwiftClosureCallbackOwner, body: SwiftThrowingClosureBody) {
+    init(
+        entry: RuntimeSwiftClosureCallbackOwner,
+        forwarding original: SwiftClosureStorage,
+        using interface: RuntimeSwiftCallInterface,
+        initializeResult: SwiftResultInitializer?
+    ) {
         self.entry = entry
-        self.body = body
+        forwardingTarget = original
+        body = SwiftThrowingClosureBody(
+            retainingCode: original.codeOwner,
+            codeLifetime: original.codeLifetime,
+            initializeResult: initializeResult
+        ) { arguments, result, error in
+            interface.forwardClosure(
+                original.implementation.function,
+                context: original.value.context,
+                arguments: arguments,
+                result: result,
+                error: error
+            )
+        }
     }
 
     func value(discriminator: UInt16) -> ABISwiftClosureValue {
@@ -103,9 +123,11 @@ extension RuntimeSwiftCallInterface {
             return owner.map { Unmanaged.passRetained($0).toOpaque() }
         }
         functions.copyBodyOwner = { context in
-            let factory = Unmanaged<SwiftClosureContext>.fromOpaque(context!).takeUnretainedValue()
-                .body.callbackFactory
-            return factory.map { Unmanaged.passRetained($0).toOpaque() }
+            let callback = Unmanaged<SwiftClosureContext>.fromOpaque(context!).takeUnretainedValue()
+            if let target = callback.forwardingTarget {
+                return Unmanaged.passRetained(target).toOpaque()
+            }
+            return callback.body.callbackFactory.map { Unmanaged.passRetained($0).toOpaque() }
         }
         return try closureEntry(functions: functions)
     }

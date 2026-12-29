@@ -112,6 +112,10 @@ struct SwiftOptionalValueTests {
             ),
             in: .image(advance.symbol.image)
         )
+        let requiredNext = try values.withUnsafeBufferPointer { buffer in
+            try unsafe required.unsafeInvoke(buffer.baseAddress).pointee
+        }
+        #expect(requiredNext == 2)
         #expect(
             throws: ABIInvocationError.unexpectedNilResult(
                 expected: String(reflecting: UnsafePointer<Int64>.self)

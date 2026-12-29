@@ -272,14 +272,12 @@ final class SwiftAsyncCall: Sendable {
         if let trailingValue { addresses.append(trailingValue.address) }
         if let generic { addresses.append(contentsOf: generic.metadata.addresses) }
         let output = self.values.result.makeStorage()
-        let lifetimes =
-            transfer.codeLifetimes
-            + [trailingValue, receiverStorage, output].compactMap { $0?.codeLifetime }
-            + [SwiftValueCodeLifetime.current].compactMap { $0 }
-        let lifetime = SwiftValueCodeLifetime.connect(
-            lifetimes,
-            retaining: images + (generic?.binding.images ?? [])
-                + (generic?.binding.typeOwners.flatMap(\.codeImages) ?? [])
+        let lifetime = transfer.connectCodeLifetimes(
+            trailingValue: trailingValue,
+            receiver: receiverStorage,
+            result: output,
+            generic: generic,
+            images: images
         )
         let codeOwners: Any = (codeOwner, generic, closure, lifetime)
         let nativeError = errorPlan?.makeStorage()

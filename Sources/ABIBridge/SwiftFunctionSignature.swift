@@ -106,6 +106,13 @@ enum SwiftCallablePlan: Sendable {
     case synchronous(SwiftCall)
     case asynchronous(SwiftAsyncCall, SwiftAsyncImplementation)
 
+    var synchronousCall: SwiftCall {
+        guard case .synchronous(let call) = self else {
+            preconditionFailure("A synchronous signature has a synchronous call plan.")
+        }
+        return call
+    }
+
     var values: SwiftCallValues {
         switch self {
         case .synchronous(let call): call.values
@@ -266,7 +273,7 @@ struct SwiftCallValues: Sendable {
         func makeStorage() -> NativeValueStorage { conversion.makeStorage() }
     }
     let arguments: [Argument]
-    private let consumes: [Bool]
+    private let consumedIndices: [Int]
     let result: Result
 
     /// - Parameters:
@@ -297,7 +304,9 @@ struct SwiftCallValues: Sendable {
                 asynchronous: signature.isAsync
             )
         }
-        consumes = arguments.map(\.consumes)
+        consumedIndices = arguments.enumerated().compactMap { index, argument in
+            argument.consumes ? index : nil
+        }
         let resultPlan: SwiftGenericResult? =
             switch resultPlan {
             case .host?, nil: opaqueResult.map { .runtimeValue($0.value) } ?? resultPlan
@@ -454,7 +463,7 @@ struct SwiftCallValues: Sendable {
             )
             index += 1
         }
-        return SwiftValueTransfer(storage: storage, consumes: consumes)
+        return SwiftValueTransfer(storage: storage, consumedIndices: consumedIndices)
     }
 
     func decode<Output>(

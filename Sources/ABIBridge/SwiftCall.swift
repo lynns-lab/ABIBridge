@@ -11,7 +11,7 @@ final class SwiftCall: Sendable {
     private let hasTrailingValue: Bool
     private struct ScalarCall {
         let storage: NativeCallStorageLayout
-        let result: SwiftHostConversion.IdentityResult
+        let prepareResult: SwiftHostConversion.Identity.ResultPreparation?
     }
     private let scalar: ScalarCall?
     let generic: SwiftGenericCallPlan?
@@ -94,7 +94,7 @@ final class SwiftCall: Sendable {
                 result: (values.result.type.size, values.result.type.alignment),
                 parameters: logical.map { ($0.size, $0.alignment) }
             )
-            scalar = ScalarCall(storage: storage, result: result)
+            scalar = ScalarCall(storage: storage, prepareResult: result.resultPreparation)
         } else {
             scalar = nil
         }
@@ -150,7 +150,7 @@ final class SwiftCall: Sendable {
                     domain: "ABIBridge.SwiftInvocation"
                 )
             }
-            try scalar.result.prepare(at: output)
+            try scalar.prepareResult?(output)
             return output.assumingMemoryBound(to: Result.self).move()
         }
     }
@@ -161,8 +161,9 @@ final class SwiftCall: Sendable {
         typeOwner: NativeSwiftType?,
         _ values: repeat each Argument
     ) throws -> Result {
-        try self.values.requireIndependentResult()
         if let scalarCall {
+            // Keep the entry separate. Bundling it with the other owners
+            // copies its full declaration and image metadata on every call.
             defer {
                 withExtendedLifetime(entry) {}
                 withExtendedLifetime(typeOwner) {}
@@ -177,6 +178,7 @@ final class SwiftCall: Sendable {
                 )
             }
         }
+        try self.values.requireIndependentResult()
         return try unsafe invoke(
             entry: entry,
             context: context,
@@ -211,21 +213,22 @@ final class SwiftCall: Sendable {
         closure storage: SwiftClosureStorage,
         _ values: repeat each Argument
     ) throws -> Result {
-        try self.values.requireIndependentResult()
-        let function = storage.implementation.function
-        let context = storage.value.context.map { UnsafeRawPointer($0) }
         if let scalarCall {
             defer { withExtendedLifetime((self, storage)) {} }
-            return try unsafe invokeScalars(
-                scalarCall,
-                function: function,
-                context: context,
-                repeat each values
-            )
+            let target = storage.forwardingTarget ?? storage
+            return try SwiftValueCodeLifetime.withCurrent(storage.forwardingTarget?.codeLifetime) {
+                try unsafe invokeScalars(
+                    scalarCall,
+                    function: target.implementation.function,
+                    context: target.value.context.map { UnsafeRawPointer($0) },
+                    repeat each values
+                )
+            }
         }
+        try self.values.requireIndependentResult()
         return try unsafe invoke(
-            function: function,
-            context: context,
+            function: storage.implementation.function,
+            context: storage.value.context.map { UnsafeRawPointer($0) },
             retaining: storage,
             retainingCode: storage.codeOwner,
             repeat each values
@@ -273,7 +276,8 @@ final class SwiftCall: Sendable {
     @unsafe func invoke<Result: ~Copyable, each Argument>(
         function: ABIUnmanagedFunction, context: UnsafeRawPointer? = nil,
         trailingValue: NativeValueStorage? = nil, receiverStorage: NativeValueStorage? = nil, retaining owner: Any?,
-        retainingCode codeOwner: Any? = nil, images: [NativeImage] = [],
+        retainingCode codeOwner: Any? = nil,
+        images: @autoclosure () -> [NativeImage] = [],
         didInvoke: (() -> Void)? = nil, _ values: repeat each Argument,
         processingResult: (NativeValueStorage, Any?, Any?) throws -> Result
     ) throws -> Result {
@@ -284,13 +288,13 @@ final class SwiftCall: Sendable {
         if let trailingValue { addresses.append(trailingValue.address) }
         if let generic { addresses.append(contentsOf: generic.metadata.addresses) }
         let output = self.values.result.makeStorage()
-        var lifetimes = transfer.codeLifetimes
-        if let lifetime = trailingValue?.codeLifetime { lifetimes.append(lifetime) }
-        if let lifetime = receiverStorage?.codeLifetime { lifetimes.append(lifetime) }
-        if let lifetime = output.codeLifetime { lifetimes.append(lifetime) }
-        if let lifetime = SwiftValueCodeLifetime.current { lifetimes.append(lifetime) }
-        let lifetime = SwiftValueCodeLifetime.connect(lifetimes,
-            retaining: images + (generic?.binding.images ?? []) + (generic?.binding.typeOwners.flatMap(\.codeImages) ?? []))
+        let lifetime = transfer.connectCodeLifetimes(
+            trailingValue: trailingValue,
+            receiver: receiverStorage,
+            result: output,
+            generic: generic,
+            images: images()
+        )
         let codeOwners: Any = (codeOwner, generic, closure, lifetime)
         let nativeError = errorPlan?.makeStorage()
         var didThrow = false

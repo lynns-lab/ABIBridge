@@ -2092,15 +2092,23 @@ struct NativeSwiftClosureTests {
         #expect(destroyed.count == 1)
     }
 
-    @Test func escapingNativeCallbackOwnsCapturesAndEntryCode() async throws {
+    private typealias IntegerClosure = NativeSwiftClosure<(Int64) -> Int64>
+
+    private func retainInNativeCode(
+        _ callback: IntegerClosure
+    ) async throws -> StoredIntegerClosure {
         let retain = try await ABIRuntime.shared.resolve(
             .swift(
                 .function(
                     "ManagedSwiftFixtures.retainIntegerClosure(_:)",
-                    as: ((NativeSwiftClosure<(Int64) -> Int64>) -> StoredIntegerClosure).self
+                    as: ((IntegerClosure) -> StoredIntegerClosure).self
                 )
             )
         )
+        return try unsafe retain.unsafeInvoke(callback)
+    }
+
+    @Test func escapingNativeCallbackOwnsCapturesAndEntryCode() async throws {
         let destroyed = ClosureCounter()
         weak var observed: ClosureCapture?
         var native: StoredIntegerClosure?
@@ -2108,7 +2116,7 @@ struct NativeSwiftClosureTests {
             let capture = ClosureCapture(destroyed)
             observed = capture
             let callback = try NativeSwiftClosure { (value: Int64) in value + capture.bias }
-            native = try unsafe retain.unsafeInvoke(callback)
+            native = try await retainInNativeCode(callback)
         }
         withExtendedLifetime(native) {
             #expect(observed != nil)
@@ -2120,19 +2128,22 @@ struct NativeSwiftClosureTests {
         #expect(destroyed.count == 1)
     }
 
-    @Test(arguments: [false, true])
-    func repeatedNativeHandoffsPreserveOneOwningEntry(_ throughHostResult: Bool) async throws {
-        let echo = try await ABIRuntime.shared.resolve(
+    private func echoFunction() async throws -> NativeSwiftFunction<
+        (IntegerClosure) -> IntegerClosure
+    > {
+        try await ABIRuntime.shared.resolve(
             .swift(
                 .function(
                     "ManagedSwiftFixtures.echoClosure(_:)",
-                    as: ((NativeSwiftClosure<(Int64) -> Int64>) -> NativeSwiftClosure<
-                        (Int64) -> Int64
-                    >)
-                    .self
+                    as: ((IntegerClosure) -> IntegerClosure).self
                 )
             )
         )
+    }
+
+    @Test(arguments: [false, true])
+    func repeatedNativeHandoffsPreserveOneOwningEntry(_ throughHostResult: Bool) async throws {
+        let echo = try await echoFunction()
         let destroyed = ClosureCounter()
         weak var observed: ClosureCapture?
         do {
@@ -2148,14 +2159,14 @@ struct NativeSwiftClosureTests {
                 )
             }
             let producer = try NativeSwiftClosure {
-                () throws -> NativeSwiftClosure<(Int64) -> Int64> in
+                () throws -> IntegerClosure in
                 try #require(saved.value)
             }
             var callback = try NativeSwiftClosure { (value: Int64) in value + capture.bias }
             callback = try unsafe echo.unsafeInvoke(callback)
             #if DEBUG
             func context(
-                of callback: NativeSwiftClosure<(Int64) -> Int64>
+                of callback: IntegerClosure
             ) throws -> UnsafeMutableRawPointer? {
                 guard case .synchronous(let storage, _) = try callback.call.resolved() else {
                     Issue.record("Expected a synchronous native closure")
@@ -2187,7 +2198,7 @@ struct NativeSwiftClosureTests {
             .swift(
                 .function(
                     "ManagedSwiftFixtures.makeNoncapturingClosure()",
-                    as: (() -> NativeSwiftClosure<(Int64) -> Int64>).self
+                    as: (() -> IntegerClosure).self
                 )
             )
         )
@@ -2195,29 +2206,41 @@ struct NativeSwiftClosureTests {
         #expect(try unsafe callback.unsafeInvoke(21) == 42)
     }
 
-    @Test func returnedNativeClosureOwnsItsCaptureContext() async throws {
+    @Test(arguments: [false, true])
+    func returnedNativeClosureOwnsItsCaptureContext(returnToNative: Bool) async throws {
         let make = try await ABIRuntime.shared.resolve(
             .swift(
                 .function(
                     "ManagedSwiftFixtures.makeIntegerClosure(_:_:)",
-                    as: ((LifetimeToken, Int64) -> NativeSwiftClosure<(Int64) -> Int64>).self
+                    as: ((LifetimeToken, Int64) -> IntegerClosure).self
                 )
             )
         )
         weak var observed: LifetimeToken?
         var destroyed = 0
-        var callback: NativeSwiftClosure<(Int64) -> Int64>?
+        var callback: IntegerClosure?
+        var native: StoredIntegerClosure?
         do {
             let token = LifetimeToken { destroyed += 1 }
             observed = token
             callback = try unsafe make.unsafeInvoke(token, 7)
         }
+        if returnToNative {
+            let echo = try await echoFunction()
+            callback = try unsafe echo.unsafeInvoke(#require(callback))
+        }
         do {
             let value = try #require(callback)
             #expect(observed != nil)
             #expect(try unsafe value.unsafeInvoke(35) == 42)
+            if returnToNative { native = try await retainInNativeCode(value) }
         }
         callback = nil
+        if returnToNative {
+            #expect(observed != nil)
+            #expect(native?(35) == 42)
+            native = nil
+        }
         #expect(observed == nil)
         #expect(destroyed == 1)
     }
