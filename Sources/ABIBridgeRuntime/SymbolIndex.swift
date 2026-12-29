@@ -1123,7 +1123,9 @@ final class SymbolTables {
             while offset < size {
                 let byte = base[offset]
                 offset += 1
-                value |= UInt(byte & 0x7f) << shift
+                let payload = UInt(byte & 0x7f)
+                guard shift < UInt.bitWidth, payload <= UInt.max >> shift else { return nil }
+                value |= payload << shift
                 shift += 7
                 if byte < 0x80 { return value }
             }
@@ -1131,62 +1133,55 @@ final class SymbolTables {
         }
         struct Edge {
             let node: Int
-            let label: Int
-            let labelCount: Int
+            let label: UnsafeBufferPointer<UInt8>
             let parentCount: Int
         }
-        var name: [UInt8] = []
+        var name: [UInt8] = [0]
         func withTerminatedName<Result>(
             _ body: (UnsafeBufferPointer<UInt8>) -> Result
         ) -> Result {
-            name.append(0)
-            defer { name.removeLast() }
-            return name.withUnsafeBufferPointer {
+            name.withUnsafeBufferPointer {
                 body(UnsafeBufferPointer(rebasing: $0.dropLast()))
             }
         }
-        var pending = [Edge(node: 0, label: 0, labelCount: 0, parentCount: 0)]
+        var pending = [Edge(node: 0, label: .init(start: nil, count: 0), parentCount: 0)]
         while let edge = pending.popLast() {
-            name.removeSubrange(edge.parentCount...)
-            name.append(
-                contentsOf: UnsafeBufferPointer(start: base + edge.label, count: edge.labelCount)
-            )
-            let count = name.count
+            if !edge.label.isEmpty {
+                name.replaceSubrange(edge.parentCount..., with: edge.label)
+                guard withTerminatedName(enters) else { continue }
+            }
             var offset = edge.node
             guard let terminalSize = readULEB128(at: &offset),
-                let terminalCount = Int(exactly: terminalSize)
+                terminalSize <= size - offset
             else { continue }
-            if terminalCount != 0 {
-                // A re-export or a stub with a resolver has no address in this image.
-                var content = offset
-                if let flags = readULEB128(at: &content),
-                    flags
-                        & UInt(EXPORT_SYMBOL_FLAGS_REEXPORT | EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER)
-                        == 0,
-                    let value = readULEB128(at: &content)
-                {
+            var child = offset + Int(terminalSize)
+            if terminalSize != 0 {
+                guard
+                    let content = ExportTrieNodeContent.read(
+                        basePointer: base,
+                        maxOffset: child,
+                        nextOffset: &offset
+                    )
+                else { continue }
+                if let value = content.symbolOffset {
                     withTerminatedName { visit($0, Int(bitPattern: value)) }
                 }
             }
-            var child = offset.addingReportingOverflow(terminalCount)
-            guard !child.overflow, child.partialValue < size else { continue }
-            let childCount = base[child.partialValue]
-            child.partialValue += 1
-            for _ in 0..<childCount where child.partialValue < size {
-                let label = child.partialValue
-                while child.partialValue < size, base[child.partialValue] != 0 {
-                    child.partialValue += 1
-                }
-                let labelCount = child.partialValue - label
-                child.partialValue += 1
-                guard let target = readULEB128(at: &child.partialValue) else { break }
-                name.append(contentsOf: UnsafeBufferPointer(start: base + label, count: labelCount))
-                let entered = withTerminatedName(enters)
-                name.removeSubrange(count...)
-                guard entered, let node = Int(exactly: target) else { continue }
-                pending.append(
-                    Edge(node: node, label: label, labelCount: labelCount, parentCount: count)
+            guard child < size else { continue }
+            let childCount = base[child]
+            child += 1
+            for _ in 0..<childCount {
+                let start = base + child
+                guard let end = memchr(start, 0, size - child) else { break }
+                // Include the terminator for C string filters.
+                let label = UnsafeBufferPointer(
+                    start: start,
+                    count: UnsafeRawPointer(start).distance(to: end) + 1
                 )
+                child += label.count
+                guard let target = readULEB128(at: &child) else { break }
+                guard label.count > 1, let node = Int(exactly: target) else { continue }
+                pending.append(Edge(node: node, label: label, parentCount: name.count - 1))
             }
         }
     }

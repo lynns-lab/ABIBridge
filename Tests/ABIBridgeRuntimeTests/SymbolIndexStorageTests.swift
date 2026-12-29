@@ -2,9 +2,36 @@
 @testable import ABIBridgeRuntime
 import ABIBridgeTestSupport
 import Foundation
+import MachO
 import Testing
 
 struct SymbolIndexStorageTests {
+    @Test func exactLookupSkipsEmptyExportEdgesAndTruncatedTerminals() {
+        let trie: [UInt8] = [
+            0, 3, 0, 10, 66, 0, 15, 67, 0, 19,  // Root edges "", "B" and "C".
+            0, 1, 65, 0, 15,  // "A" is only reachable through the empty edge.
+            2, 0, 42, 0,  // "B" is defined at offset 42.
+            1, 0, 0,  // "C" only has flags. The child count is not an address.
+        ]
+        let fixture = ImageMetadataFixture(linkeditCommand: LC_DYLD_EXPORTS_TRIE, payload: trie)
+        fixture.withImage { address, slide in
+            let tables = SymbolTables(
+                identity: NativeImageIdentity(
+                    headerAddress: address,
+                    slide: slide,
+                    loadGeneration: 1
+                )
+            )
+            func matches(_ name: String) -> [IndexedSymbol] {
+                tables.matches(SymbolQuery(NativeDeclaration(machOName: name, language: .c)))
+            }
+            #expect(matches("A").isEmpty)
+            #expect(matches("C").isEmpty)
+            #expect(matches("B").map(\.address) == [address + 42])
+            #expect(tables.exportedSymbols(withPrefix: "").map(\.name) == ["B"])
+        }
+    }
+
     @Test(arguments: [false, true])
     func memberAndOrdinaryIndexesCanBeBuiltInEitherOrder(extensionFirst: Bool) async throws {
         let module = "IndexOrder_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
