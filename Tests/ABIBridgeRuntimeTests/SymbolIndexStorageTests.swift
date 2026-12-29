@@ -11,7 +11,8 @@ struct SymbolIndexStorageTests {
             0, 3, 0, 10, 66, 0, 15, 67, 0, 19,  // Root edges "", "B" and "C".
             0, 1, 65, 0, 15,  // "A" is only reachable through the empty edge.
             2, 0, 42, 0,  // "B" is defined at offset 42.
-            1, 0, 0,  // "C" only has flags. The child count is not an address.
+            1, 0, 1, 68, 0, 25,  // "C" has flags only, followed by the edge "D".
+            2, 0, 43, 0,  // "CD" is defined independently of "C".
         ]
         let fixture = ImageMetadataFixture(linkeditCommand: LC_DYLD_EXPORTS_TRIE, payload: trie)
         fixture.withImage { address, slide in
@@ -28,7 +29,8 @@ struct SymbolIndexStorageTests {
             #expect(matches("A").isEmpty)
             #expect(matches("C").isEmpty)
             #expect(matches("B").map(\.address) == [address + 42])
-            #expect(tables.exportedSymbols(withPrefix: "").map(\.name) == ["B"])
+            #expect(matches("CD").map(\.address) == [address + 43])
+            #expect(tables.exportedSymbols(withPrefix: "").map(\.name).sorted() == ["B", "CD"])
         }
     }
 

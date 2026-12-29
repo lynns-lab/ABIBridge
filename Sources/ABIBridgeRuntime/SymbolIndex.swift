@@ -1154,18 +1154,16 @@ final class SymbolTables {
             guard let terminalSize = readULEB128(at: &offset),
                 terminalSize <= size - offset
             else { continue }
+            // The declared size locates the children even if this terminal cannot be decoded.
             var child = offset + Int(terminalSize)
-            if terminalSize != 0 {
-                guard
-                    let content = ExportTrieNodeContent.read(
-                        basePointer: base,
-                        maxOffset: child,
-                        nextOffset: &offset
-                    )
-                else { continue }
-                if let value = content.symbolOffset {
-                    withTerminatedName { visit($0, Int(bitPattern: value)) }
-                }
+            if terminalSize != 0,
+                let value = ExportTrieNodeContent.read(
+                    basePointer: base,
+                    maxOffset: child,
+                    nextOffset: &offset
+                )?.symbolOffset
+            {
+                withTerminatedName { visit($0, Int(bitPattern: value)) }
             }
             guard child < size else { continue }
             let childCount = base[child]
