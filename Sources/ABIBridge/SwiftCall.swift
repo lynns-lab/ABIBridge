@@ -292,7 +292,9 @@ final class SwiftCall: Sendable {
         processingResult: (NativeValueStorage, Any?, Any?) throws -> Result
     ) throws -> Result {
         precondition(hasTrailingValue == (trailingValue != nil))
-        let transfer = try self.values.encode(repeat each values, retainingCode: (codeOwner, generic, closure))
+        // Escaping values need the call's generic metadata and closure plan.
+        // Retaining the call keeps both alive without copying the binding.
+        let transfer = try self.values.encode(repeat each values, retainingCode: (codeOwner, self))
         let encoded = parameters.encode(transfer.addresses, retaining: transfer.storage)
         var addresses = encoded.addresses
         if let trailingValue { addresses.append(trailingValue.address) }
@@ -305,10 +307,12 @@ final class SwiftCall: Sendable {
             generic: generic,
             images: images()
         )
-        let codeOwners: Any = (codeOwner, generic, closure, lifetime)
+        let codeOwners: Any = (codeOwner, self, lifetime)
         let nativeError = errorPlan?.makeStorage()
         var didThrow = false
-        return try withExtendedLifetime((transfer, encoded, trailingValue, receiverStorage, owner, generic)) {
+        return try withExtendedLifetime(
+            (transfer, encoded, trailingValue, receiverStorage, owner, self)
+        ) {
             var failure: OpaquePointer?
             let success = SwiftValueCodeLifetime.withCurrent(lifetime) {
                 addresses.withUnsafeBufferPointer { addresses in

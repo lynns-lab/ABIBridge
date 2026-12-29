@@ -546,28 +546,29 @@ typealias SwiftCallbackDecoder =
     @Sendable (UnsafeMutableRawPointer, SwiftCallbackScope) throws -> Any
 
 struct SwiftCallbackValues: Sendable {
-    private let decoders: [SwiftCallbackDecoder?]
-    private let constants: [SwiftValueConstants]
+    private enum Input: Sendable {
+        case direct(SwiftValueConstants)
+        case converted(
+            SwiftCallbackDecoder,
+            destroy: (@Sendable (UnsafeMutableRawPointer) -> Void)?
+        )
+    }
+
+    private let inputs: [Input]
     private let needsScope: Bool
-    private let inputDestructors: [(@Sendable (UnsafeMutableRawPointer) -> Void)?]
 
     init(
         _ signature: SwiftFunctionSignature,
-        arguments: [SwiftGenericArgument] = [],
+        arguments: [SwiftGenericArgument],
         consumingArguments: [Bool]? = nil
     ) throws {
-        let arguments =
-            try arguments.isEmpty
-            ? SwiftGenericParameters.concreteArguments(signature: signature) : arguments
-        let consuming = consumingArguments ?? arguments.map { $0.convention == .consuming }
-        var decoders: [SwiftCallbackDecoder?] = [], constants: [SwiftValueConstants] = []
-        var inputDestructors: [(@Sendable (UnsafeMutableRawPointer) -> Void)?] = []
+        var inputs: [Input] = []
+        inputs.reserveCapacity(arguments.count)
+        var needsScope = false
         for (index, (type, argument)) in zip(signature.parameters, arguments).enumerated() {
-            // A borrowed value that is its own native value is read in place.
-            if !consuming[index], let readsInPlace = Self.readsInPlace(type, argument: argument) {
-                decoders.append(nil)
-                constants.append(readsInPlace)
-                inputDestructors.append(nil)
+            let consumes = consumingArguments?[index] ?? (argument.convention == .consuming)
+            if !consumes, let constants = Self.borrowedInputConstants(for: argument) {
+                inputs.append(.direct(constants))
                 continue
             }
             let conversion = try SwiftHostConversion(
@@ -583,46 +584,32 @@ struct SwiftCallbackValues: Sendable {
                     SwiftGenericCallPlan.runtimeHandle(type)?.type == NativeSwiftBorrowedValue.self
                 convention =
                     planned == .inoutValue
-                    ? .inoutValue : !borrowed && consuming[index] ? .consuming : .borrowing
+                    ? .inoutValue : !borrowed && consumes ? .consuming : .borrowing
                 asynchronous = plannedAsynchronous
             } else {
-                convention = consuming[index] ? .consuming : .borrowing
+                convention = consumes ? .consuming : .borrowing
                 asynchronous = false
             }
-            decoders.append(
-                try conversion.callbackDecoder(
-                    convention: convention,
-                    asynchronous: asynchronous,
-                    failure: signature.failure
-                )
+            let decode = try conversion.callbackDecoder(
+                convention: convention,
+                asynchronous: asynchronous,
+                failure: signature.failure
             )
-            constants.append(SwiftValueConstants(Void.self))
-            inputDestructors.append(consuming[index] ? Self.inputDestructor(conversion) : nil)
+            inputs.append(
+                .converted(decode, destroy: consumes ? Self.inputDestructor(conversion) : nil)
+            )
+            needsScope = true
         }
-        self.decoders = decoders
-        self.constants = constants
-        self.inputDestructors = inputDestructors
-        needsScope = decoders.contains { $0 != nil } || inputDestructors.contains { $0 != nil }
+        self.inputs = inputs
+        self.needsScope = needsScope
     }
 
-    /// The constants to restore when a borrowed input of the host type `type`
-    /// is read in place, or nil when `argument` converts the input.
-    private static func readsInPlace(
-        _ type: Any.Type,
-        argument: SwiftGenericArgument
+    private static func borrowedInputConstants(
+        for argument: SwiftGenericArgument
     ) -> SwiftValueConstants? {
         switch argument {
         case .value: SwiftValueConstants(Void.self)
-        case .host(let conversion):
-            // A closed declaration can pass another byte where the host
-            // reads a Bool, which its decoder normalizes.
-            if case .identity = conversion.kind,
-                SwiftHostConversion.booleanOffsets(in: type).isEmpty
-            {
-                SwiftValueConstants(type)
-            } else {
-                nil
-            }
+        case .host(let conversion): conversion.borrowedInputConstants
         default: nil
         }
     }
@@ -654,8 +641,8 @@ struct SwiftCallbackValues: Sendable {
     ) -> SwiftCallbackScope? {
         guard needsScope else { return nil }
         let scope = SwiftCallbackScope(asynchronous: asynchronous)
-        for (index, destroy) in inputDestructors.enumerated() {
-            if let destroy, let address = arguments?[index] {
+        for (index, input) in inputs.enumerated() {
+            if case .converted(_, let destroy?) = input, let address = arguments?[index] {
                 scope.retainInput(at: index) { destroy(address) }
             }
         }
@@ -668,9 +655,14 @@ struct SwiftCallbackValues: Sendable {
         scope: SwiftCallbackScope?,
         as type: Value.Type
     ) throws -> Value {
-        scope?.claimInput(at: index)
-        if let decode = decoders[index] { return try decode(address, scope!) as! Value }
-        return constants[index].load(from: address, as: type)
+        switch inputs[index] {
+        case .direct(let constants):
+            return constants.load(from: address, as: type)
+        case .converted(let decode, _):
+            let scope = scope!
+            scope.claimInput(at: index)
+            return try decode(address, scope) as! Value
+        }
     }
 }
 

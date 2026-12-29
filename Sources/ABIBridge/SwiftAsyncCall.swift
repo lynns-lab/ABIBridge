@@ -265,7 +265,7 @@ final class SwiftAsyncCall: Sendable {
         precondition(hasTrailingValue == (trailingValue != nil))
         let transfer = try self.values.encode(
             repeat each values,
-            retainingCode: (codeOwner, generic, closure)
+            retainingCode: (codeOwner, self)
         )
         let encoded = parameters.encode(transfer.addresses, retaining: transfer.storage)
         var addresses = encoded.addresses
@@ -279,7 +279,7 @@ final class SwiftAsyncCall: Sendable {
             generic: generic,
             images: images
         )
-        let codeOwners: Any = (codeOwner, generic, closure, lifetime)
+        let codeOwners: Any = (codeOwner, self, lifetime)
         let nativeError = errorPlan?.makeStorage()
         var failure: OpaquePointer?
         let invocation = addresses.withUnsafeBufferPointer {
