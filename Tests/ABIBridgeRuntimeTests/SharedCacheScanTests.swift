@@ -420,7 +420,7 @@ struct SharedCacheScanTests {
         let address = UInt64(try fixture.address(kind: 0))
         let reads = Mutex(0)
         let names = [
-            "_ABIBatchValue",
+            "_ABIBatchFirst", "_ABIBatchValue",
             "__ZN5First7Counter3oneEv",
             "__ZN5First7Counter3twoEv",
             "__ZN5First9Different3oneEv",
@@ -447,6 +447,7 @@ struct SharedCacheScanTests {
         let scopes: [ImageSelector] = [.framework(named: fixture.namespace), selector]
         let requests: [NativeSymbolRequest] = [
             .init(fallback, in: [preferredScope, selector], loading: .loadedOnly),
+            .init(.c(.symbol("ABIBatchFirst")), in: [selector], loading: .loadedOnly),
             .init(
                 .init(name: "ABIBatchValue", language: .c),
                 fallbacks: [fallback],
@@ -485,11 +486,13 @@ struct SharedCacheScanTests {
         #expect(throws: ABIResolutionError.declarationNotFound(requests.last!.declaration)) {
             try results.last!.get()
         }
-        #expect(reads.withLock { $0 } == 1)
+        // One read for the direct request, then one for the group that
+        // reached the same image after the preferred framework was absent.
+        #expect(reads.withLock { $0 } == 2)
         #expect(
             try resolver.resolve(fallback, in: selector, loading: .loadedOnly).address == address
         )
-        #expect(reads.withLock { $0 } == 2)
+        #expect(reads.withLock { $0 } == 3)
     }
 
     @Test func concurrentLookupJoinsCapturedScan() async throws {
