@@ -256,6 +256,33 @@ struct SymbolResolutionTests {
         #expect(unsafe alias.withUnsafeAddress { $0.load(as: Int32.self) } == 32)
     }
 
+    @Test func batchMatchesLocalNamesByTheirExactBytes() throws {
+        let fixture = try FixtureLibrary(
+            cxxSource: """
+                extern "C" __attribute__((used, visibility("hidden")))
+                int composed asm("_Local_\u{00E9}") = 31;
+                extern "C" __attribute__((used, visibility("hidden")))
+                int decomposed asm("_Local_e\u{0301}") = 32;
+                """
+        )
+        defer { fixture.cleanup() }
+        let runtime = ABIRuntime()
+        let scopes: [ImageSelector] = [.path(fixture.libraryURL)]
+        let first = NativeDeclaration.c(.symbol("Local_\u{00E9}", kind: .data))
+        let second = NativeDeclaration.cxx(.symbol(machOName: "_Local_e\u{0301}", kind: .data))
+        let missing = NativeDeclaration.c(.symbol(first.name + "\0suffix", kind: .data))
+        let results = runtime.resolveAndWait([
+            NativeSymbolRequest(first, in: scopes),
+            .init(missing, in: scopes),
+            .init(second, in: scopes),
+            .init(.c(.symbol(first.name)), in: scopes),
+        ])
+        #expect(try unsafe results[0].get().withUnsafeAddress { $0.load(as: Int32.self) } == 31)
+        #expect(throws: ABIResolutionError.declarationNotFound(missing)) { try results[1].get() }
+        #expect(try unsafe results[2].get().withUnsafeAddress { $0.load(as: Int32.self) } == 32)
+        #expect(throws: ABIResolutionError.invalidAddress) { try results[3].get() }
+    }
+
     @Test func fixtureCompilerSupportsSwift64() async throws {
         let module = "Compiler_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let fixture = try FixtureLibrary(

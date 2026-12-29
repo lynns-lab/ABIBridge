@@ -236,7 +236,7 @@ package final class RuntimeSymbolResolver: Sendable {
     private func resolve(
         _ declaration: NativeDeclaration,
         in scope: SearchScope,
-        relatedQueries: [SymbolQuery] = []
+        relatedQueries: (ResolvedSymbol.Source) -> [SymbolQuery] = { _ in [] }
     ) throws -> ResolvedSymbol {
         guard !scope.images.isEmpty else {
             throw scope.isComplete
@@ -520,45 +520,114 @@ package final class RuntimeSymbolResolver: Sendable {
         )
     }
 
+    // Image tables and shared-cache locals are scanned independently. Each
+    // can collect other names on its first pass through a scope.
+    private struct Batch {
+        struct Scan: Hashable {
+            let scope: Scope
+            let source: ResolvedSymbol.Source
+        }
+
+        let requests: [NativeSymbolRequest]
+        var position = 0
+        var scopes: [Scope: SearchScope] = [:]
+        var scans: Set<Scan> = []
+        lazy var positions: [Scope: [Int]] = {
+            var groups: [Scope: [Int]] = [:]
+            for index in requests.indices {
+                let request = requests[index]
+                for selector in request.imageScopes {
+                    let key = Scope(selector: selector, loading: request.loading)
+                    groups[key, default: []].append(index)
+                }
+            }
+            return groups
+        }()
+
+        mutating func relatedNames(
+            in scope: Scope,
+            source: ResolvedSymbol.Source
+        )
+            -> [NativeDeclaration]
+        {
+            let current = requests[position]
+            guard position + 1 < requests.count || !current.alternatives.isEmpty,
+                scans.insert(Scan(scope: scope, source: source)).inserted
+            else { return [] }
+            var names = current.alternatives
+            for index in positions[scope] ?? [] where index > position {
+                let request = requests[index]
+                // A later scope is needed only after all earlier ones miss.
+                // Empty scopes already observed in this batch can be skipped.
+                let next = request.imageScopes.first { selector in
+                    let key = Scope(selector: selector, loading: request.loading)
+                    return scopes[key]?.images.isEmpty != true
+                }
+                guard next == scope.selector else { continue }
+                names.append(request.declaration)
+                names += request.alternatives
+            }
+            return names
+        }
+    }
+
+    // Skip speculative work for completed lookups. Each request still
+    // validates its own cached result and catalog dependencies when it runs.
+    private func pendingQueries(
+        _ names: [NativeDeclaration],
+        in scope: SearchScope,
+        source: ResolvedSymbol.Source
+    ) -> [SymbolQuery] {
+        guard !names.isEmpty else { return [] }
+        let candidates = source == .image ? names.filter(\.usesExactSpelling) : names
+        let pending: [NativeDeclaration]
+        switch scope {
+        case .automatic(let cache):
+            pending = cache.results.withLock { results in
+                candidates.filter { results[$0] == nil }
+            }
+        case .images(let images):
+            let identities = images.map(\.identity)
+            pending = state.withLock { state in
+                candidates.filter {
+                    state.explicitResolutions[SearchKey(images: identities, declaration: $0)] == nil
+                }
+            }
+        case .partial:
+            pending = candidates
+        }
+        return pending.map(SymbolQuery.init)
+    }
+
     package func resolve(_ request: NativeSymbolRequest) throws -> ResolvedSymbol {
         beginLookup()
         defer { endLookup() }
-        var scopes: [Scope: Result<SearchScope, any Error>] = [:]
-        return try resolve(request, scopes: &scopes)
+        var batch = Batch(requests: [request])
+        return try resolve(request, in: &batch)
     }
 
     package func resolve(_ requests: [NativeSymbolRequest]) -> [Result<ResolvedSymbol, any Error>] {
         beginLookup()
         defer { endLookup() }
-        var scopes: [Scope: Result<SearchScope, any Error>] = [:]
-        var relatedQueries: [Scope: [SymbolQuery]] = [:]
-        for request in requests {
-            let queries = ([request.declaration] + request.alternatives).map(SymbolQuery.init)
-            for selector in request.imageScopes {
-                relatedQueries[Scope(selector: selector, loading: request.loading), default: []] +=
-                    queries
-            }
-        }
-        return requests.map { request in
-            Result { try resolve(request, scopes: &scopes, relatedQueries: relatedQueries) }
+        var batch = Batch(requests: requests)
+        return requests.indices.map { index in
+            batch.position = index
+            return Result { try resolve(requests[index], in: &batch) }
         }
     }
 
     private func resolve(
         _ request: NativeSymbolRequest,
-        scopes: inout [Scope: Result<SearchScope, any Error>],
-        relatedQueries: [Scope: [SymbolQuery]] = [:]
+        in batch: inout Batch
     ) throws -> ResolvedSymbol {
         var missing: ABIResolutionError = .imageNotLoaded
         for (index, candidate) in ([request.declaration] + request.fallbacks).enumerated() {
             do {
                 return try resolveAliases(
                     candidate,
-                    alternatives: index == 0 ? request.alternatives : [],
-                    in: request.imageScopes,
-                    loading: request.loading,
-                    scopes: &scopes,
-                    relatedQueries: relatedQueries
+                    isPrimary: index == 0,
+                    in: request,
+                    batch: &batch
                 )
             } catch let error as ABIResolutionError {
                 switch error {
@@ -572,48 +641,48 @@ package final class RuntimeSymbolResolver: Sendable {
     }
 
     private func resolveAliases(
-        _ primary: NativeDeclaration,
-        alternatives: [NativeDeclaration],
-        in imageScopes: [ImageSelector],
-        loading: ImageLoadingPolicy,
-        scopes: inout [Scope: Result<SearchScope, any Error>],
-        relatedQueries: [Scope: [SymbolQuery]]
+        _ candidate: NativeDeclaration,
+        isPrimary: Bool,
+        in request: NativeSymbolRequest,
+        batch: inout Batch
     ) throws -> ResolvedSymbol {
-        for declaration in [primary] + alternatives { try validate(declaration) }
+        let loading = request.loading
+        let declarations = isPrimary ? [candidate] + request.alternatives : [candidate]
+        for declaration in declarations { try validate(declaration) }
         var missing: ABIResolutionError = .imageNotLoaded
-        for scope in imageScopes {
+        for scope in request.imageScopes {
             let key = Scope(selector: scope, loading: loading)
-            let scopeResult: Result<SearchScope, any Error>
-            if let cached = scopes[key] {
-                scopeResult = cached
+            let search: SearchScope
+            if let cached = batch.scopes[key] {
+                search = cached
             } else {
                 // Even a failed dlopen can change the catalog through dependencies
                 // or constructors. Later requests must see those changes.
-                if loading == .ifNeeded && scope != .automatic { scopes.removeAll() }
-                scopeResult = Result { try searchScope(scope, loading: loading) }
-                if case .success(let search) = scopeResult, search.isComplete {
-                    scopes[key] = scopeResult
-                }
+                if loading == .ifNeeded && scope != .automatic { batch.scopes.removeAll() }
+                search = try searchScope(scope, loading: loading)
+                if search.isComplete { batch.scopes[key] = search }
             }
-            let search = try scopeResult.get()
             guard !search.images.isEmpty else {
                 if !search.isComplete { throw ABIResolutionError.imageUnavailable }
                 continue
             }
             var match: ResolvedSymbol?
-            for declaration in [primary] + alternatives {
+            for declaration in declarations {
                 do {
-                    let found = try resolve(
-                        declaration,
-                        in: search,
-                        relatedQueries: relatedQueries[key] ?? []
-                    )
+                    let found = try resolve(declaration, in: search) { source in
+                        guard isPrimary else { return [] }
+                        return pendingQueries(
+                            batch.relatedNames(in: key, source: source),
+                            in: search,
+                            source: source
+                        )
+                    }
                     if let previous = match {
                         guard previous.address == found.address,
                             previous.image.identity == found.image.identity
                         else {
                             throw ABIResolutionError.ambiguousDeclaration(
-                                primary,
+                                candidate,
                                 candidates: [previous.declaration.name, found.declaration.name]
                             )
                         }
@@ -630,7 +699,7 @@ package final class RuntimeSymbolResolver: Sendable {
             }
             if let match { return match }
             if !search.isComplete { throw ABIResolutionError.imageUnavailable }
-            missing = .declarationNotFound(primary)
+            missing = .declarationNotFound(candidate)
         }
         throw missing
     }
@@ -1048,7 +1117,7 @@ package final class RuntimeSymbolResolver: Sendable {
         _ declaration: NativeDeclaration,
         images: [NativeImage],
         includingSharedCache: Bool = true,
-        relatedQueries: [SymbolQuery] = []
+        relatedQueries: (ResolvedSymbol.Source) -> [SymbolQuery] = { _ in [] }
     ) throws -> ResolvedSymbol {
         beginLookup()
         defer { endLookup() }
@@ -1098,11 +1167,12 @@ package final class RuntimeSymbolResolver: Sendable {
                 }
             }
         }
+        let related = query.exactName != nil ? relatedQueries(.image) : []
         var hasKindMismatch = false
         func matches(_ source: ResolvedSymbol.Source) throws -> [ResolvedSymbol] {
             var symbols = cachedSymbols(source)
             for index in indexes {
-                switch try index.resolveCandidate(query, source: source) {
+                switch try index.resolveCandidate(query, source: source, relatedQueries: related) {
                 case .missing: break
                 case .kindMismatch: hasKindMismatch = true
                 case .symbol(let symbol):
@@ -1125,7 +1195,11 @@ package final class RuntimeSymbolResolver: Sendable {
         if !primary.isEmpty || !includingSharedCache {
             return try select(declaration, from: primary)
         }
-        loadSharedCacheSymbols(for: query, into: indexes, relatedQueries: relatedQueries)
+        loadSharedCacheSymbols(
+            for: query,
+            into: indexes,
+            relatedQueries: relatedQueries(.sharedCache)
+        )
         let fallback = try matches(.sharedCache)
         if fallback.isEmpty && hasKindMismatch { throw ABIResolutionError.invalidAddress }
         return try select(declaration, from: fallback)
@@ -1313,10 +1387,10 @@ package final class RuntimeSymbolResolver: Sendable {
         }
         for (index, includeFallback) in missing {
             if index.hasSharedCacheSymbols(for: query) { continue }
-            let related = relatedQueries.filter { !index.hasSharedCacheSymbols(for: $0) }
             var symbols: [IndexedSymbol] = []
             var coveredQueries = [query]
             if let sources = capture(index, source: .loaded) {
+                let related = relatedQueries.filter { !index.hasSharedCacheSymbols(for: $0) }
                 guard
                     let loaded = scanSharedCacheSymbols(
                         sources,

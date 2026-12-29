@@ -240,7 +240,8 @@ struct SharedCacheScanTests {
     }
 
     @Test func memberValidationPreservesImageAndSharedCacheSearchScopes() throws {
-        let module = "MemberValidation_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
+        let module =
+            "MemberValidation_" + UUID().uuidString.replacingOccurrences(of: "-", with: "_")
         let source = """
             public struct Counter {
                 public init() {}
@@ -412,6 +413,10 @@ struct SharedCacheScanTests {
     @Test func batchLookupTraversesImageSymbolsOnceAndLeavesFallbacksLazy() throws {
         let fixture = try FixtureLibrary()
         defer { fixture.cleanup() }
+        let preferred = try FixtureLibrary(
+            cxxSource: "namespace First::Fallback { int one() { return 42; } }"
+        )
+        defer { preferred.cleanup() }
         let address = UInt64(try fixture.address(kind: 0))
         let reads = Mutex(0)
         let names = [
@@ -438,37 +443,43 @@ struct SharedCacheScanTests {
         })
         let selector = ImageSelector.path(fixture.libraryURL)
         let fallback = NativeDeclaration(name: "First::Fallback::one()", language: .cxx)
+        let preferredScope = ImageSelector.path(preferred.libraryURL)
+        let scopes: [ImageSelector] = [.framework(named: fixture.namespace), selector]
         let requests: [NativeSymbolRequest] = [
+            .init(fallback, in: [preferredScope, selector], loading: .loadedOnly),
             .init(
                 .init(name: "ABIBatchValue", language: .c),
                 fallbacks: [fallback],
-                in: [selector],
+                in: scopes,
                 loading: .loadedOnly
             ),
             .init(
                 .init(name: "First::Counter::one()", language: .cxx),
                 alternatives: [.init(machOName: "__ZN5First7Counter3oneEv", language: .cxx)],
-                in: [selector],
+                in: scopes,
                 loading: .loadedOnly
             ),
             .init(
                 .init(name: "First::Counter::two()", language: .cxx),
-                in: [selector],
+                in: scopes,
                 loading: .loadedOnly
             ),
             .init(
                 .init(name: "First::Different::one()", language: .cxx),
-                in: [selector],
+                in: scopes,
                 loading: .loadedOnly
             ),
             .init(
                 .init(name: "First::Missing::one()", language: .cxx),
-                in: [selector],
+                in: scopes,
                 loading: .loadedOnly
             ),
         ]
         let results = resolver.resolve(requests)
-        for result in results.dropLast() {
+        let first = try results[0].get()
+        #expect(first.source == .image)
+        #expect(try first.image.identity != results[1].get().image.identity)
+        for result in results.dropFirst().dropLast() {
             #expect(try result.get().address == address)
         }
         #expect(throws: ABIResolutionError.declarationNotFound(requests.last!.declaration)) {
