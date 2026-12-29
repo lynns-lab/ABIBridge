@@ -275,6 +275,13 @@ uint64_t ABIImageListGetRevision(const ABIImageList *list)
     return list->revision;
 }
 
+bool ABIImageCatalogHasRevision(uint64_t revision)
+{
+    auto& state = catalog();
+    std::unique_lock lock(state.mutex, std::try_to_lock);
+    return lock.owns_lock() && state.revision == revision;
+}
+
 ABIImageInfo ABIImageListGetImage(const ABIImageList *list, size_t index)
 {
     const auto& image = list->images->at(index);

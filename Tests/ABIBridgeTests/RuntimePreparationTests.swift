@@ -77,7 +77,7 @@ struct RuntimePreparationTests {
         }
     }
 
-    @Test func matchingImageLoadsInvalidatePreparedSwiftCalls() throws {
+    @Test func matchingImageLoadsInvalidatePreparedSwiftCalls() async throws {
         let module =
             "PreparedCollision_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let first = try FixtureLibrary(
@@ -96,11 +96,23 @@ struct RuntimePreparationTests {
         #expect(try unsafe original.unsafeInvoke() == 42)
         try second.load()
         do {
-            _ = try runtime.resolveAndWait(request)
+            _ = try await runtime.resolve(request)
             Issue.record("A newly loaded competing declaration must invalidate the prepared result")
         } catch ABIResolutionError.ambiguousDeclaration(_, let candidates) {
             #expect(candidates.count == 2)
         }
+        let other = try runtime.resolveAndWait(
+            request,
+            in: .path(second.libraryURL),
+            loading: .loadedOnly
+        )
+        let selected = try await runtime.resolve(
+            request,
+            in: .image(original.symbol.image),
+            loading: .loadedOnly
+        )
+        #expect(try unsafe other.unsafeInvoke() == 84)
+        #expect(try unsafe selected.unsafeInvoke() == 42)
         #expect(try unsafe original.unsafeInvoke() == 42)
     }
 

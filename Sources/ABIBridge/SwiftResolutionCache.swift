@@ -5,13 +5,13 @@ struct SwiftResolutionTypeKey: Hashable, Sendable {
     let name: NativeSymbolSpelling
     let metadata: ObjectIdentifier
     let representation: ObjectIdentifier?
-    let image: NativeImageIdentity
+    let imageGeneration: UInt64
 
     init(_ type: NativeSwiftType) {
         name = NativeSymbolSpelling(type.name)
         metadata = ObjectIdentifier(type.metadata)
         representation = type.representation.map(ObjectIdentifier.init)
-        image = type.image.identity
+        imageGeneration = type.image.identity.loadGeneration
     }
 }
 
@@ -20,14 +20,17 @@ struct SwiftResolutionOptionsKey: Hashable, Sendable {
     let declaration: NativeSymbolSpelling?
     let valueABIs: [ObjectIdentifier: NativeType]
 
-    init(_ options: SwiftLookupOptions) {
+    init?(_ options: SwiftLookupOptions) {
+        if options.genericArguments.isEmpty, options.declaredSignature == nil,
+            options.valueABIs.isEmpty
+        {
+            return nil
+        }
         arguments = options.genericArguments.map(\.identity)
         declaration = options.declaredSignature.map(NativeSymbolSpelling.init)
-        valueABIs = Dictionary(
-            uniqueKeysWithValues: options.valueABIs.map {
-                (ObjectIdentifier($0.key.metadata), $0.value)
-            }
-        )
+        valueABIs = options.valueABIs.reduce(into: [:]) {
+            $0[ObjectIdentifier($1.key.metadata)] = $1.value
+        }
     }
 }
 
@@ -35,7 +38,7 @@ struct SwiftResolutionMemberKey: Hashable, Sendable {
     let role: SwiftMemberRequest.Role
     let isStatic: Bool
     let name: NativeSymbolSpelling
-    let options: SwiftResolutionOptionsKey
+    let options: SwiftResolutionOptionsKey?
 
     init(_ member: SwiftMemberRequest) {
         role = member.role
@@ -48,10 +51,10 @@ struct SwiftResolutionMemberKey: Hashable, Sendable {
 enum SwiftResolutionKey: Hashable, Sendable {
     enum Scope: Hashable, Sendable {
         case automatic
-        case images([NativeImageIdentity])
+        case imageGenerations([UInt64])
     }
 
-    case function(ObjectIdentifier, NativeSymbolSpelling, SwiftResolutionOptionsKey, Scope)
+    case function(ObjectIdentifier, NativeSymbolSpelling, SwiftResolutionOptionsKey?, Scope)
     case nominalType(
         NativeSymbolSpelling,
         ObjectIdentifier?,
@@ -179,7 +182,7 @@ final class SwiftResolutionCache: Sendable {
         owner: NativeSwiftType? = nil,
         arguments: [NativeSwiftGenericArgument] = []
     ) -> Value? {
-        guard let cached = state.withLock({ $0.entries[key] }) else { return nil }
+        guard let cached = state.withLockIfAvailable({ $0.entries[key] }) ?? nil else { return nil }
         return value(
             of: cached,
             arguments: (owner?.genericArguments ?? []) + arguments,
@@ -210,27 +213,40 @@ final class SwiftResolutionCache: Sendable {
     }
 }
 
-extension SymbolResolver {
-    func resolveSwift<Value: Sendable, Request: Sendable>(
+/// The identity and owners to validate before starting synchronous or asynchronous work.
+struct SwiftResolution<Value: Sendable>: Sendable {
+    private let resolver: SymbolResolver
+    private let key: SwiftResolutionKey
+    private let owner: NativeSwiftType?
+    private let arguments: [NativeSwiftGenericArgument]
+
+    init(
         _ key: SwiftResolutionKey,
-        request: Request,
+        resolver: SymbolResolver,
         owner: NativeSwiftType? = nil,
-        arguments: [NativeSwiftGenericArgument] = [],
+        arguments: [NativeSwiftGenericArgument]
+    ) {
+        self.resolver = resolver
+        self.key = key
+        self.owner = owner
+        self.arguments = arguments
+    }
+
+    // Check before dispatch. Suspending on a hit can queue the caller
+    // behind unrelated work on its executor during launch.
+    var cached: Value? {
+        resolver.resolutionCache?.unchangedValue(key, owner: owner, arguments: arguments)
+    }
+
+    func resolveAndWait<Request: Sendable>(
+        retaining request: Request,
         capturedSlot: (Value) -> SwiftCapturedSlot? = { _ in nil },
         prepare: () throws -> Value
     ) throws -> Value {
-        guard let resolutionCache else { return try withCachedLookups(prepare) }
-        // Without an image search, a completed result needs no lookup batch,
-        // so returning it takes no resolver lock and releases no index.
-        if let value: Value = resolutionCache.unchangedValue(
-            key,
-            owner: owner,
-            arguments: arguments
-        ) {
-            return value
-        }
-        return try withCachedLookups {
-            try resolutionCache.resolve(
+        if let cached { return cached }
+        return try resolver.withCachedLookups {
+            guard let cache = resolver.resolutionCache else { return try prepare() }
+            return try cache.resolve(
                 key,
                 request: request,
                 owner: owner,

@@ -65,6 +65,31 @@ struct ResolutionRequestTests {
         #expect(try unsafe repeated.unsafeInvoke(on: SwiftMemberRenderer(text: "four"), 1) == 5)
     }
 
+    @MainActor @Test func preparedDirectMembersReturnWithoutSuspending() async throws {
+        guard #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) else { return }
+        let runtime = ABIRuntime()
+        let typeRequest = NativeRequest.swift(.type("ABIBridgeTests.SwiftMemberRenderer"))
+        let type = try runtime.resolveAndWait(typeRequest)
+        let object = runtime.object(SwiftMemberRenderer(text: "four"))
+        let request = NativeRequest.swift(.method("render(_:)", as: ((Int) -> Int).self))
+        _ = try type.resolveAndWait(request)
+        _ = try object.resolveAndWait(request)
+        var returned = false
+        let lookup = Task.immediate { @MainActor in
+            let scoped = try await runtime.resolve(
+                typeRequest,
+                in: .image(type.image),
+                loading: .loadedOnly
+            )
+            _ = try await scoped.resolve(request)
+            let bound = try await object.resolve(request)
+            returned = true
+            return try unsafe bound.unsafeInvoke(1)
+        }
+        #expect(returned)
+        #expect(try await lookup.value == 5)
+    }
+
     @Test func cachedMembersDoNotRetainTheirRuntime() throws {
         weak var observedRuntime: ABIRuntime?
         weak var observedType: NativeSwiftType?

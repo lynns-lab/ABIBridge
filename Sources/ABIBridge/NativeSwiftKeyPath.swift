@@ -10,7 +10,7 @@ extension NativeSwiftType {
     /// non-generic roots with a nontrivial, writable property descriptor without
     /// captured arguments. Trivial descriptors and generic property contexts are unsupported.
     ///
-    /// Lookup and descriptor preparation run on a worker. The owned value is created
+    /// Search and descriptor preparation run on a worker when needed. The owned value is created
     /// on the caller's executor and retains the root, value, and property implementation images.
     /// Applying the extracted key path calls the native accessors synchronously. Use it
     /// on the actor or thread required by the property; it does not perform an actor hop.
@@ -26,6 +26,9 @@ extension NativeSwiftType {
         _ request: NativeRequest<NativeSwiftWritableKeyPathRequest>
     ) async throws -> NativeSwiftValue {
         let valueType = request.declaration.valueType
+        if let cached = keyPathResolution(for: request).cached {
+            return try makeWritableKeyPath(cached, valueType: valueType)
+        }
         let prepared = try await NativePreparation.run {
             try self.prepareWritableKeyPath(request)
         }
@@ -43,21 +46,28 @@ extension NativeSwiftType {
         return try makeWritableKeyPath(prepared, valueType: valueType)
     }
 
-    private func prepareWritableKeyPath(
-        _ request: NativeRequest<NativeSwiftWritableKeyPathRequest>
-    ) throws -> (plan: RuntimeWritableKeyPathPlan, image: NativeImage) {
+    private func keyPathResolution(
+        for request: NativeRequest<NativeSwiftWritableKeyPathRequest>
+    ) -> SwiftResolution<(plan: RuntimeWritableKeyPathPlan, image: NativeImage)> {
         let declaration = request.declaration
-        return try resolver.resolveSwift(
+        return SwiftResolution(
             .keyPath(
                 SwiftResolutionTypeKey(self),
                 NativeSymbolSpelling(declaration.name),
                 SwiftResolutionTypeKey(declaration.valueType),
                 declaration.keyValueCodingKey.map(NativeSymbolSpelling.init)
             ),
-            request: request,
+            resolver: resolver,
             owner: self,
             arguments: declaration.valueType.genericArguments
-        ) {
+        )
+    }
+
+    private func prepareWritableKeyPath(
+        _ request: NativeRequest<NativeSwiftWritableKeyPathRequest>
+    ) throws -> (plan: RuntimeWritableKeyPathPlan, image: NativeImage) {
+        let declaration = request.declaration
+        return try keyPathResolution(for: request).resolveAndWait(retaining: request) {
             try prepareWritableKeyPath(
                 named: declaration.name,
                 valueType: declaration.valueType,
