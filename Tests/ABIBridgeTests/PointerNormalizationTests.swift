@@ -16,13 +16,13 @@ struct PointerNormalizationTests {
         let object = directory.appendingPathComponent("PointerSearch.o")
         let executable = directory.appendingPathComponent("normalization-test")
         try run([
-            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.4",
+            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.0",
             "-I", core.appendingPathComponent("include").path,
             "-Dsysctlbyname=ABIPointerTestSysctl",
             "-c", core.appendingPathComponent("PointerSearch.cpp").path, "-o", object.path,
         ])
         try run([
-            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.4",
+            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.0",
             "-I", core.appendingPathComponent("include").path,
             root.appendingPathComponent("Tests/NativeConsumer/PointerNormalizationFixture.cpp")
                 .path,

@@ -45,8 +45,8 @@ def main():
               'asyncMainActor': 2, 'asyncUntyped': 4, 'asyncTyped': 4,
               'asyncBothIndirect': 6, 'asyncFloatingError': 4, 'asyncMany': 21}
     for target, sdk_name in [
-        ('arm64-apple-macos15.4', 'macosx'),
-        ('arm64e-apple-ios18.4', 'iphoneos'),
+        ('arm64-apple-macos15.0', 'macosx'),
+        ('arm64e-apple-ios18.0', 'iphoneos'),
     ]:
         directory = output / target
         directory.mkdir(parents=True, exist_ok=True)

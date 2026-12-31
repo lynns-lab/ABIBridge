@@ -11,11 +11,11 @@ let strictSwiftSettings: [SwiftSetting] = [
 let package = Package(
     name: "ABIBridge",
     platforms: [
-        .iOS("18.4"),
-        .macOS("15.4"),
-        .visionOS("2.4"),
+        .iOS("18.0"),
+        .macOS("15.0"),
+        .visionOS("2.0"),
         .watchOS("27.0"),
-        .tvOS("18.4"),
+        .tvOS("18.0"),
     ],
     products: [
         .library(name: "ABIBridge", targets: ["ABIBridge"]),

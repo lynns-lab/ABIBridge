@@ -15,9 +15,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / 'Sources/ABIBridge/SwiftObjectiveCRequirementNames.swift'
-SDKS = [('macosx', 'arm64-apple-macos15.4'), ('iphoneos', 'arm64-apple-ios18.4'),
-        ('appletvos', 'arm64-apple-tvos18.4'), ('watchos', 'arm64-apple-watchos27.0'),
-        ('xros', 'arm64-apple-xros2.4')]
+SDKS = [('macosx', 'arm64-apple-macos15.0'), ('iphoneos', 'arm64-apple-ios18.0'),
+        ('appletvos', 'arm64-apple-tvos18.0'), ('watchos', 'arm64-apple-watchos27.0'),
+        ('xros', 'arm64-apple-xros2.0')]
 USR = re.compile(r'^c:(?:@M@\w+@)?objc\(pl\)NSObject\((im|cm|py|cpy)\)(.+)$')
 
 

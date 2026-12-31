@@ -319,7 +319,7 @@ struct ResolutionRequestTests {
         """.write(to: source, atomically: true, encoding: .utf8)
         try FixtureLibrary.run([
             "--sdk", "macosx", "swiftc", "-module-name", first,
-            "-target", "arm64-apple-macosx15.4", "-parse-as-library", "-swift-version", "6",
+            "-target", "arm64-apple-macosx15.0", "-parse-as-library", "-swift-version", "6",
             "-emit-library", "-static", source.path, "-o", archive.path,
         ])
         let library = try FixtureLibrary(

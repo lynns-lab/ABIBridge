@@ -2437,7 +2437,7 @@ private func arm64eClosureCallDiscriminators(
     _ = try run(
         [
             "swiftc", "-swift-version", "6", "-parse-as-library", "-Onone",
-            "-target", "arm64e-apple-ios18.4", "-sdk", sdk, "-emit-ir",
+            "-target", "arm64e-apple-ios18.0", "-sdk", sdk, "-emit-ir",
         ] + arguments + [sourceURL.path, "-o", ir.path]
     )
     let text = try String(contentsOf: ir, encoding: .utf8)

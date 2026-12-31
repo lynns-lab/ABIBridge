@@ -162,7 +162,7 @@ def check_existential_discriminators(directory, sdk):
     source.write_text(EXISTENTIAL_SOURCE)
     ir_path = directory / "existentials.ll"
     run("xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-Onone",
-        "-target", "arm64e-apple-ios18.4", "-sdk", sdk, "-module-name", "ExistentialProbe",
+        "-target", "arm64e-apple-ios18.0", "-sdk", sdk, "-module-name", "ExistentialProbe",
         "-emit-ir", str(source), "-o", str(ir_path))
     ir = ir_path.read_text()
     discriminators = {}
@@ -181,7 +181,7 @@ def check_extension_discriminators(directory, sdk):
     source.write_text(EXTENSION_SOURCE)
     ir_path = directory / "extensions.ll"
     run("xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-Onone",
-        "-target", "arm64e-apple-ios18.4", "-sdk", sdk, "-module-name", "ExtensionProbe",
+        "-target", "arm64e-apple-ios18.0", "-sdk", sdk, "-module-name", "ExtensionProbe",
         "-emit-ir", str(source), "-o", str(ir_path))
     ir = ir_path.read_text()
     declarations = {}
@@ -212,7 +212,7 @@ def check_extension_discriminators(directory, sdk):
             "arm64e: the declarations of Marked and Mixed must spell their Sendable requirement")
     library = directory / "libExtensionProbe.dylib"
     run("xcrun", "--sdk", "iphoneos", "swiftc", "-swift-version", "6", "-parse-as-library", "-Onone",
-        "-target", "arm64e-apple-ios18.4", "-sdk", sdk, "-module-name", "ExtensionProbe",
+        "-target", "arm64e-apple-ios18.0", "-sdk", sdk, "-module-name", "ExtensionProbe",
         "-emit-library", str(source), "-o", str(library))
     linkage = {}
     for line in run("xcrun", "nm", "-m", str(library)).splitlines():
@@ -234,7 +234,7 @@ def check_private_discriminators(directory, sdk):
     ir_path = directory / "private.ll"
     # The driver records anonymous context names for -g -Onone.
     run("xcrun", "swiftc", "-swift-version", "6", "-parse-as-library", "-g", "-Onone",
-        "-target", "arm64e-apple-ios18.4", "-sdk", sdk, "-module-name", "PrivateProbe",
+        "-target", "arm64e-apple-ios18.0", "-sdk", sdk, "-module-name", "PrivateProbe",
         "-emit-ir", str(source), "-o", str(ir_path))
     ir = ir_path.read_text()
     # A mangled name can spell a word of the module name as a substitution,
@@ -277,8 +277,8 @@ def main():
     fixtures = sorted(str(path) for path in (root / "Tests/ManagedSwiftFixtures").glob("*.swift"))
     reports = []
     for target, sdk_name in [
-        ("arm64-apple-macos15.4", "macosx"),
-        ("arm64e-apple-ios18.4", "iphoneos"),
+        ("arm64-apple-macos15.0", "macosx"),
+        ("arm64e-apple-ios18.0", "iphoneos"),
     ]:
         directory = output / target
         directory.mkdir(parents=True, exist_ok=True)

@@ -20,7 +20,7 @@ def main():
     modules.mkdir(parents=True, exist_ok=True)
     sources = root / "Tests/ArchitectureValidation/Sources"
     sdk = subprocess.check_output(["xcrun", "--sdk", args.sdk, "--show-sdk-path"], text=True).strip()
-    deployment = "ios18.4" if args.sdk == "iphoneos" else "macos15.4"
+    deployment = "ios18.0" if args.sdk == "iphoneos" else "macos15.0"
     common = ["xcrun", "--sdk", args.sdk, "swiftc", "-target", args.architecture + "-apple-" + deployment,
               "-sdk", sdk, "-swift-version", "6", "-O", "-parse-as-library", "-emit-library"]
     provider = None
@@ -58,7 +58,7 @@ def main():
         (framework / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "dev.abibridge.fixtures." + name, "CFBundleName": name,
             "CFBundleExecutable": name, "CFBundlePackageType": "FMWK", "CFBundleVersion": "1",
-            "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "18.4" if args.sdk == "iphoneos" else "15.4",
+            "CFBundleShortVersionString": "1.0", "MinimumOSVersion": "18.0" if args.sdk == "iphoneos" else "15.0",
             "CFBundleSupportedPlatforms": ["iPhoneOS" if args.sdk == "iphoneos" else "MacOSX"]
         }))
         if args.sign:

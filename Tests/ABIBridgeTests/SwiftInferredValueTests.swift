@@ -866,7 +866,7 @@ struct SwiftInferredValueTests {
         """.write(to: baseSource, atomically: true, encoding: .utf8)
         try FixtureLibrary.run([
             "--sdk", "macosx", "swiftc", "-module-name", base,
-            "-target", "arm64-apple-macosx15.4", "-parse-as-library", "-swift-version",
+            "-target", "arm64-apple-macosx15.0", "-parse-as-library", "-swift-version",
             "6", "-enable-library-evolution", "-emit-library", "-static", "-emit-module",
             "-emit-module-path", directory.appendingPathComponent(base + ".swiftmodule").path,
             baseSource.path, "-o", directory.appendingPathComponent("lib\(base).a").path,
@@ -1560,7 +1560,7 @@ struct SwiftInferredValueTests {
             """.write(to: baseSource, atomically: true, encoding: .utf8)
             try FixtureLibrary.run([
                 "--sdk", "macosx", "swiftc", "-module-name", base,
-                "-target", "arm64-apple-macosx15.4", "-parse-as-library", "-swift-version",
+                "-target", "arm64-apple-macosx15.0", "-parse-as-library", "-swift-version",
                 "6", "-enable-library-evolution", "-emit-library", "-static", "-emit-module",
                 "-emit-module-path", directory.appendingPathComponent(base + ".swiftmodule").path,
                 baseSource.path, "-o", directory.appendingPathComponent("lib\(base).a").path,

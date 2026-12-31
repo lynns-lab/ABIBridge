@@ -23,5 +23,5 @@ exec xcodebuild build \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$build_directory" \
     ARCHS="$architecture" ONLY_ACTIVE_ARCH=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=18.4 \
+    IPHONEOS_DEPLOYMENT_TARGET=18.0 \
     "$@"

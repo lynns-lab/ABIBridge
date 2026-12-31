@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ArchitectureValidation",
-    platforms: [.macOS("15.4"), .iOS("18.4")],
+    platforms: [.macOS("15.0"), .iOS("18.0")],
     products: [
         .library(name: "ArchitectureValidation", targets: ["ArchitectureValidation"]),
         .library(name: "ABIBridgeLoadingFixture", type: .dynamic, targets: ["ABIBridgeLoadingFixture"]),

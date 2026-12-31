@@ -79,8 +79,8 @@ public struct OwnedBox { public var shape: some OwnedShape = ShapeReference(); p
 ADDRESSABLE = 0x02000000
 NON_BITWISE_TAKABLE = 0x00100000
 TARGETS = [
-    ("arm64-apple-macos15.4", "macosx"),
-    ("arm64e-apple-ios18.4", "iphoneos"),
+    ("arm64-apple-macos15.0", "macosx"),
+    ("arm64e-apple-ios18.0", "iphoneos"),
 ]
 
 

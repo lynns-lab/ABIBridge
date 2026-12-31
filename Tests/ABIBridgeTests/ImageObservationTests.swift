@@ -97,7 +97,7 @@ struct ImageObservationTests {
         let core = root.appendingPathComponent("Sources/ABIBridgeCore")
         let executable = fixture.directory.appendingPathComponent("image-observation-test")
         try FixtureLibrary.run([
-            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.4",
+            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.0",
             "-I", core.appendingPathComponent("include").path,
             root.appendingPathComponent("Tests/NativeConsumer/ImageObservationFixture.cpp").path,
             core.appendingPathComponent("LoadedImages.cpp").path,
