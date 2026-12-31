@@ -165,7 +165,7 @@ def main():
             directory.mkdir(exist_ok=True)
             if not list(directory.glob('*.symbols.json')):
                 run(['xcrun', 'swift-symbolgraph-extract', '-module-name', module, '-sdk', sdk,
-                     '-target', 'arm64-apple-macos15.4', '-minimum-access-level', 'private', '-output-dir', directory])
+                     '-target', 'arm64-apple-macos15.0', '-minimum-access-level', 'private', '-output-dir', directory])
             return list(directory.glob('*.symbols.json'))
         with ThreadPoolExecutor(max_workers=2) as pool:
             graphs = [p for paths in pool.map(extract, modules) for p in paths]
@@ -178,13 +178,13 @@ def main():
     # Compiler-generated Swift @objc records exercise renaming, static members,
     # initializers, async/throwing imports, scalars, blocks, structs and pointers.
     module = 'ObjectiveCRequirementFixtures'
-    run(['xcrun', 'swiftc', '-target', 'arm64-apple-macos15.4', '-emit-library', '-emit-module', '-module-name', module,
+    run(['xcrun', 'swiftc', '-target', 'arm64-apple-macos15.0', '-emit-library', '-emit-module', '-module-name', module,
          FIXTURES / 'Provider.swift', '-o', build / ('lib' + module + '.dylib'),
          '-emit-module-path', build / (module + '.swiftmodule')])
     graphs = build / 'fixture-graphs'
     graphs.mkdir(exist_ok=True)
     run(['xcrun', 'swift-symbolgraph-extract', '-module-name', module, '-sdk', sdk,
-         '-target', 'arm64-apple-macos15.4', '-I', build, '-minimum-access-level', 'private', '-output-dir', graphs])
+         '-target', 'arm64-apple-macos15.0', '-I', build, '-minimum-access-level', 'private', '-output-dir', graphs])
     run(['xcrun', 'swiftc', FIXTURES / 'Records.swift', '-o', build / 'records'])
     fixture_runtime = json.loads(run([build / 'records', build / ('lib' + module + '.dylib')]))
     fixture_cases, _, _ = cases(collect(graphs.glob('*.symbols.json')), fixture_runtime)
@@ -195,7 +195,7 @@ def main():
     legacy_graphs = build / 'legacy-graphs'
     legacy_graphs.mkdir(exist_ok=True)
     run(['xcrun', 'swift-symbolgraph-extract', '-module-name', 'Legacy', '-sdk', sdk,
-         '-target', 'arm64-apple-macos15.4', '-I', legacy, '-minimum-access-level', 'private', '-output-dir', legacy_graphs])
+         '-target', 'arm64-apple-macos15.0', '-I', legacy, '-minimum-access-level', 'private', '-output-dir', legacy_graphs])
     legacy_runtime = json.loads(run([build / 'records', legacy_library]))
     legacy_cases, _, _ = cases(collect(legacy_graphs.glob('*.symbols.json')), legacy_runtime)
     if not legacy_cases:

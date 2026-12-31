@@ -19,10 +19,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--include-arm64e-x1', action='store_true',
                     help='Also check the Xcode 27 arm64e.x1 ABI')
 arguments = parser.parse_args()
-targets = [('arm64-apple-macos15.4', 'macosx'),
-           ('arm64e-apple-ios18.4', 'iphoneos')]
+targets = [('arm64-apple-macos15.0', 'macosx'),
+           ('arm64e-apple-ios18.0', 'iphoneos')]
 if arguments.include_arm64e_x1:
-    targets.append(('arm64e.x1-apple-ios18.4', 'iphoneos'))
+    targets.append(('arm64e.x1-apple-ios18.0', 'iphoneos'))
 for target, sdk_name in targets:
     sdk = run('xcrun', '--sdk', sdk_name, '--show-sdk-path').strip()
     for evolution in [False, True]:

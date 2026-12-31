@@ -1193,14 +1193,14 @@ struct SymbolResolutionTests {
         let object = fixture.directory.appendingPathComponent("LoadedImages.o")
         let executable = fixture.directory.appendingPathComponent("image-lease-test")
         try FixtureLibrary.run([
-            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.4",
+            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.0",
             "-I", core.appendingPathComponent("include").path,
             "-Ddlopen=ABIImageLeaseTestDlopen", "-c",
             core.appendingPathComponent("LoadedImages.cpp").path,
             "-o", object.path,
         ])
         try FixtureLibrary.run([
-            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.4",
+            "--sdk", "macosx", "clang++", "-std=c++20", "-mmacosx-version-min=15.0",
             "-I", core.appendingPathComponent("include").path,
             root.appendingPathComponent("Tests/NativeConsumer/ImageLeaseFixture.cpp").path,
             object.path, core.appendingPathComponent("NativeFailure.cpp").path,

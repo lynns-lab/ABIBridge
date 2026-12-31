@@ -23,8 +23,8 @@ EXPECTED = {
     "describeOptionalScalars": "i64, i64, i8, i64, i8, i8, i64",
 }
 TARGETS = [
-    ("arm64-apple-macos15.4", "macosx"),
-    ("arm64e-apple-ios18.4", "iphoneos"),
+    ("arm64-apple-macos15.0", "macosx"),
+    ("arm64e-apple-ios18.0", "iphoneos"),
 ]
 # Fixtures that call a closure parameter: the fixture whose parameters the
 # closure's match, and the discriminator with which arm64e authenticates it.

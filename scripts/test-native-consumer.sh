@@ -33,7 +33,7 @@ fi
 
 python3 "$task_root/scripts/check-native-header-contract.py"
 
-xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.4 \
+xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.0 \
     "$task_root/Tests/NativeConsumer/Fixture.cpp" \
     -o "$task_fixture/libFixture.dylib"
 xcrun swiftc -parse-as-library -emit-library -emit-module -enable-library-evolution \
@@ -65,8 +65,8 @@ for task_objc_consumer in ObjCImplementationConsumer MRCImplementationConsumer; 
         --scratch-path "$task_build" "$task_objc_consumer"
 done
 
-xcrun clang -dynamiclib -mmacosx-version-min=15.4 "$task_root/Tests/NativeConsumer/ImportedHookProvider.c" -o "$task_fixture/libImportedProvider.dylib"
-xcrun clang -dynamiclib -mmacosx-version-min=15.4 "$task_root/Tests/NativeConsumer/ImportedHookLibrary.c" "$task_fixture/libImportedProvider.dylib" -o "$task_fixture/libImportedCaller.dylib"
+xcrun clang -dynamiclib -mmacosx-version-min=15.0 "$task_root/Tests/NativeConsumer/ImportedHookProvider.c" -o "$task_fixture/libImportedProvider.dylib"
+xcrun clang -dynamiclib -mmacosx-version-min=15.0 "$task_root/Tests/NativeConsumer/ImportedHookLibrary.c" "$task_fixture/libImportedProvider.dylib" -o "$task_fixture/libImportedCaller.dylib"
 for task_configuration in debug release; do
     for task_hook_consumer in ImportedHookConsumer ObjCXXImportedHookConsumer; do
         xcrun swift run --package-path "$task_root/Tests/NativeConsumer" --scratch-path "$task_build" \
@@ -98,20 +98,20 @@ xcrun swiftc -parse-as-library -emit-library -module-name ManagedSwiftAdapters \
 xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
     --scratch-path "$task_build" SwiftGenericConsumer "$task_fixture/libManagedSwiftAdapters.dylib"
 
-xcrun clang -std=c11 -dynamiclib -mmacosx-version-min=15.4 -undefined dynamic_lookup \
+xcrun clang -std=c11 -dynamiclib -mmacosx-version-min=15.0 -undefined dynamic_lookup \
     "$task_root/Tests/NativeConsumer/ErrorLeaseFixture.c" -o "$task_fixture/libErrorLease.dylib"
-xcrun clang -std=c11 -dynamiclib -mmacosx-version-min=15.4 \
+xcrun clang -std=c11 -dynamiclib -mmacosx-version-min=15.0 \
     "$task_root/Tests/NativeConsumer/ThrowingClosureFactory.c" -o "$task_fixture/libErrorClosureFactory.dylib"
-xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.4 -undefined dynamic_lookup \
+xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.0 -undefined dynamic_lookup \
     "$task_root/Tests/NativeConsumer/AsyncClosureLeaseFixture.cpp" -o "$task_fixture/libAsyncClosureLease.dylib"
 xcrun swift run --package-path "$task_root/Tests/NativeConsumer" \
     --scratch-path "$task_build" SwiftErrorConsumer "$task_fixture/libErrorLease.dylib" "$task_fixture/libErrorClosureFactory.dylib" "$task_fixture/libAsyncClosureLease.dylib"
 
-xcrun clang -std=c11 -dynamiclib -mmacosx-version-min=15.4 \
+xcrun clang -std=c11 -dynamiclib -mmacosx-version-min=15.0 \
     "$task_root/Tests/NativeConsumer/ClosureLeaseFixture.c" \
     -o "$task_fixture/libClosureLease.dylib"
 
-xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.4 \
+xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.0 \
     -undefined dynamic_lookup -Wl,-install_name,@rpath/ABIBridgeConstructor.dylib "$task_root/Tests/NativeConsumer/Constructor.cpp" \
     -o "$task_fixture/libConstructor.dylib"
 xcrun swift build --package-path "$task_root/Tests/NativeConsumer" \
@@ -119,7 +119,7 @@ xcrun swift build --package-path "$task_root/Tests/NativeConsumer" \
 task_loading_bin=$(xcrun swift build --package-path "$task_root/Tests/NativeConsumer" \
     --scratch-path "$task_build" --show-bin-path)
 mkdir -p "$task_loading_bin/LoadingFixtures"
-xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.4 -undefined dynamic_lookup \
+xcrun clang++ -std=c++20 -dynamiclib -mmacosx-version-min=15.0 -undefined dynamic_lookup \
     -Wl,-install_name,@rpath/libLoadingFixture.dylib \
     "$task_root/Tests/NativeConsumer/LoadingFixture.cpp" \
     -o "$task_loading_bin/LoadingFixtures/libLoadingFixture.dylib"
@@ -131,7 +131,7 @@ for task_identity in Actual Alias; do
         task_identity_value=2
         task_identity_directory="$task_loading_bin/LoadingFixtures/other"
     fi
-    xcrun clang -dynamiclib -mmacosx-version-min=15.4 \
+    xcrun clang -dynamiclib -mmacosx-version-min=15.0 \
         -Wl,-install_name,@rpath/libIdentityShared.dylib -DFIXTURE_VALUE="$task_identity_value" \
         "$task_root/Tests/NativeConsumer/ImageIdentityFixture.c" \
         -o "$task_identity_directory/libIdentity$task_identity.dylib"
@@ -171,9 +171,9 @@ for task_hook_consumer in CHookConsumer CXXHookConsumer ObjCXXHookConsumer MRCXX
 done
 
 # Run unload/reload monitoring in isolated consumers, without resolver test caches.
-xcrun clang -dynamiclib -mmacosx-version-min=15.4 "$task_root/Tests/NativeConsumer/ImportedHookProvider.c" "$task_root/Tests/NativeConsumer/ImportedMonitorProvider.c" -o "$task_fixture/libMonitorProvider.dylib"
+xcrun clang -dynamiclib -mmacosx-version-min=15.0 "$task_root/Tests/NativeConsumer/ImportedHookProvider.c" "$task_root/Tests/NativeConsumer/ImportedMonitorProvider.c" -o "$task_fixture/libMonitorProvider.dylib"
 for task_monitor_caller in MonitorCaller MonitorCancel; do
-    xcrun clang -dynamiclib -mmacosx-version-min=15.4 "$task_root/Tests/NativeConsumer/ImportedMonitorLibrary.c" "$task_fixture/libMonitorProvider.dylib" -o "$task_fixture/lib$task_monitor_caller.dylib"
+    xcrun clang -dynamiclib -mmacosx-version-min=15.0 "$task_root/Tests/NativeConsumer/ImportedMonitorLibrary.c" "$task_fixture/libMonitorProvider.dylib" -o "$task_fixture/lib$task_monitor_caller.dylib"
 done
 for task_monitor_consumer in ImportedMonitorConsumer ObjCXXImportedMonitorConsumer; do
     xcrun swift run --package-path "$task_root/Tests/NativeConsumer" --scratch-path "$task_build" "$task_monitor_consumer" "$task_fixture/libMonitorProvider.dylib" "$task_fixture/libMonitorCaller.dylib" "$task_fixture/libMonitorCancel.dylib"
@@ -185,7 +185,7 @@ xcrun swift run --package-path "$task_root/Tests/NativeConsumer" --scratch-path 
 xcrun swift run --package-path "$task_root/Tests/NativeConsumer" --scratch-path "$task_build" ManagedVirtualConsumer "$task_fixture/libImportedCaller.dylib"
 
 # Shared-table mutation control; this writable setting applies only to the fixture.
-xcrun clang++ -std=c++20 -O2 -dynamiclib -mmacosx-version-min=15.4 -Wl,-no_data_const \
+xcrun clang++ -std=c++20 -O2 -dynamiclib -mmacosx-version-min=15.0 -Wl,-no_data_const \
     "$task_root/Tests/NativeConsumer/VirtualHookFixture.cpp" -o "$task_fixture/libVirtualHook.dylib"
 printf '#include <ABIBridge/VirtualHooks.h>\n' | xcrun clang -x c -std=c11 -pedantic-errors -fsyntax-only \
     -I "$task_root/Sources/ABIBridgeCore/include" -

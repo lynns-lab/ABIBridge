@@ -4,7 +4,7 @@ Resolve mangled Swift and C++ symbols by source-level name, and call supported n
 
 ## Requirements
 
-- iOS 18.4+, macOS 15.4+, visionOS 2.4+, watchOS 27+, or tvOS 18.4+
+- iOS 18.0+, macOS 15.0+, visionOS 2.0+, watchOS 27+, or tvOS 18.0+
 - arm64 or arm64e
 - Xcode on macOS with Swift 6.4+
 

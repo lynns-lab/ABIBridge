@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "NativeConsumer",
-    platforms: [.macOS("15.4")],
+    platforms: [.macOS("15.0")],
     dependencies: [.package(name: "ABIBridge", path: "../..")],
     targets: [
         .executableTarget(

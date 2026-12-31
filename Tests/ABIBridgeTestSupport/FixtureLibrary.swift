@@ -57,7 +57,7 @@ package final class FixtureLibrary {
                 """
         let architecture = "arm64"
         if let swiftModule {
-            let target = "\(architecture)-apple-macosx15.4"
+            let target = "\(architecture)-apple-macosx15.0"
             try (swiftSource ?? "public func echo() {}").write(
                 to: source,
                 atomically: true,
@@ -73,7 +73,7 @@ package final class FixtureLibrary {
             buildArguments =
                 [
                     "--sdk", "macosx", "clang++", "-arch", architecture, "-std=c++20",
-                    "-mmacosx-version-min=15.4",
+                    "-mmacosx-version-min=15.0",
                     "-dynamiclib", source.path, "-o", libraryURL.path,
                 ] + linkArguments
         }

@@ -184,8 +184,8 @@ def main():
     (output / "TupleResultCaller.swift").write_text(caller_source)
     reports = []
     for target, sdk_name in [
-        ("arm64-apple-macos15.4", "macosx"),
-        ("arm64e-apple-ios18.4", "iphoneos"),
+        ("arm64-apple-macos15.0", "macosx"),
+        ("arm64e-apple-ios18.0", "iphoneos"),
     ]:
         directory = output / target
         directory.mkdir(parents=True, exist_ok=True)

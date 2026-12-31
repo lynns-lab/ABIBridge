@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "RuntimeBenchmarks",
-    platforms: [.macOS("15.4")],
+    platforms: [.macOS("15.0")],
     dependencies: [.package(name: "ABIBridge", path: "../..")],
     targets: [
         .target(

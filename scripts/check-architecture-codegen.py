@@ -72,7 +72,7 @@ def swift_replacement_probe(root, output, arch, sdk, authenticated, expected):
     sources = root / "Tests/ArchitectureValidation/Sources"
     provider = sources / "SwiftReplacementFixtures/Provider.swift"
     caller = sources / "SwiftReplacementCaller/Caller.swift"
-    common = ["xcrun", "swiftc", "-target", f"{arch}-apple-ios18.4", "-sdk", sdk,
+    common = ["xcrun", "swiftc", "-target", f"{arch}-apple-ios18.0", "-sdk", sdk,
               "-O", "-swift-version", "6", "-parse-as-library"]
     module = directory / "SwiftReplacementFixtures.swiftmodule"
     run(*common, "-module-name", "SwiftReplacementFixtures", "-emit-module", str(provider), "-o", str(module))
@@ -159,7 +159,7 @@ def main():
     for arch in arguments.architectures:
         compiler = arguments.output / f"{arch}-compiler.o"
         trampoline = arguments.output / f"{arch}-trampoline.o"
-        common = ["xcrun", "--sdk", "iphoneos", "clang", "-target", f"{arch}-apple-ios18.4", "-isysroot", sdk]
+        common = ["xcrun", "--sdk", "iphoneos", "clang", "-target", f"{arch}-apple-ios18.0", "-isysroot", sdk]
         authenticated = arch != "arm64"
         run(*common, "-std=c11", "-O2", f"-DEXPECT_PTRAUTH={int(authenticated)}", "-c",
             str(root / "Tests/ArchitectureValidation/CompilerProbe.c"), "-o", str(compiler))
