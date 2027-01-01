@@ -46,9 +46,10 @@ struct SymbolIndexStorageTests {
         let command =
             fixture.linkeditOffset + MemoryLayout<segment_command>.size
             + MemoryLayout<linkedit_data_command>.size
-        fixture.store(UInt32(4), at: 16)
+        let indirect = command + MemoryLayout<symtab_command>.size
+        fixture.store(UInt32(5), at: 16)
         fixture.store(
-            UInt32(command + MemoryLayout<symtab_command>.size - fixture.headerSize),
+            UInt32(indirect + MemoryLayout<dysymtab_command>.size - fixture.headerSize),
             at: 20
         )
         fixture.store(LC_SYMTAB, at: command)
@@ -57,13 +58,20 @@ struct SymbolIndexStorageTests {
         fixture.store(UInt32(1), at: command + 12)
         fixture.store(UInt32(540), at: command + 16)
         fixture.store(UInt32(2), at: command + 20)
+        fixture.store(LC_DYSYMTAB, at: indirect)
+        fixture.store(UInt32(MemoryLayout<dysymtab_command>.size), at: indirect + 4)
+        fixture.store(UInt32(544), at: indirect + 56)
+        fixture.store(UInt32(2), at: indirect + 60)
         fixture.store(UInt32(0x8000_0080), at: 528 + 8)
         fixture.store(UInt8(ascii: "A"), at: 540)
+        fixture.store(UInt32(INDIRECT_SYMBOL_LOCAL), at: 544)
         try fixture.withImage { address, _ in
             let image = MachOImage(
                 ptr: try #require(UnsafePointer<mach_header>(bitPattern: UInt(address)))
             )
-            #expect(image.requiresFileBackedImports)
+            #expect(image.hasHighLinkEditAddresses32)
+            let slots = try #require(image.linkEditIndirectSymbols32)
+            #expect(slots.map(\.index) == [nil, 0])
             let table = try #require(image.linkEditSymbols32)
             #expect(table.numberOfSymbols == 1)
             #expect(table.symbols[0].n_value == 0x8000_0080)

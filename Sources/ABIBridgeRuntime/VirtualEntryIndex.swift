@@ -59,6 +59,7 @@ package final class VirtualEntryIndex: Sendable {
         self.image = image
         let original = try OriginalImageMetadata(image: image)
         let file = original.file
+        let fixups = try original.chainedFixups()
         headerOffset = file.headerStartOffset
         segments = file.nativeSegments.map { segment in
             OriginalSegment(
@@ -112,9 +113,9 @@ package final class VirtualEntryIndex: Sendable {
                 }
             }
         }
-        let imports = file.dyldChainedFixups?.imports ?? []
+        let imports = fixups.imports
         var targets: [UInt64: Result<Target, ABIResolutionError>] = [:]
-        for entry in try original.chainedPointers() {
+        for entry in try original.chainedPointers(in: fixups) {
             guard entry.width == MemoryLayout<UInt>.size else {
                 targets[entry.address] = .failure(
                     .metadataUnavailable(
@@ -134,7 +135,7 @@ package final class VirtualEntryIndex: Sendable {
                     }
                     let item = ImportMetadata.chainedImport(imports[bind.ordinal])
                     guard bind.signExtendedAddend &+ UInt64(bitPattern: item.addend) == 0,
-                        let name = file.dyldChainedFixups?.symbolName(for: item.nameOffset)
+                        let name = fixups.symbolName(for: item.nameOffset)
                     else {
                         throw ABIResolutionError.metadataUnavailable(
                             "Virtual entry needs a named zero-addend binding"

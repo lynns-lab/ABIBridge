@@ -3,6 +3,16 @@ import MachO
 import MachOKit
 import Darwin
 
+extension MachORepresentable {
+    // MachOKit 0.57.0 converts both segment addresses to Int when accessing
+    // loaded bind streams or resolving a file-backed __LINKEDIT slice.
+    var hasHighLinkEditAddresses32: Bool {
+        segments32.contains {
+            $0.vmaddr > Int32.max && ($0.segmentName == "__LINKEDIT" || $0.segmentName == "__TEXT")
+        }
+    }
+}
+
 // MachOKit's protocol accessors convert addresses to Int. Shared-cache addresses
 // on arm64_32 can use the high bit, so read the unsigned Mach-O fields directly.
 extension MachOImage {
@@ -10,10 +20,12 @@ extension MachOImage {
     var nativeSections: [MachOKit.Section] { sections32 }
     var nativeSegments: AnySequence<SegmentCommand> { segments32 }
     var nativeSymbols: Symbols32? { linkEditSymbols32 }
+    var nativeIndirectSymbols: [IndirectSymbol]? { linkEditIndirectSymbols32 }
     #else
     var nativeSections: [Section64] { sections64 }
     var nativeSegments: AnySequence<SegmentCommand64> { segments64 }
     var nativeSymbols: Symbols64? { symbols64 }
+    var nativeIndirectSymbols: [IndirectSymbol]? { indirectSymbols.map(Array.init) }
     #endif
 
     var dyldInfoCommand: dyld_info_command? {
@@ -21,15 +33,6 @@ extension MachOImage {
             ?? loadCommands.info(of: LoadCommand.dyldInfoOnly))?.layout
     }
 
-    // MachOKit 0.57.0 also converts these addresses to Int when constructing
-    // bind streams and indirect symbol tables. Its file reader uses offsets.
-    var requiresFileBackedImports: Bool {
-        segments32.contains {
-            $0.vmaddr > Int32.max && ($0.segmentName == "__LINKEDIT" || $0.segmentName == "__TEXT")
-        }
-    }
-
-    // MachOKit 0.57.0 converts both VM addresses to Int before subtracting.
     // Keep the arithmetic unsigned until the file offset has been applied.
     private var linkEditBase32: UInt? {
         guard let text = segments32.first(where: { $0.segmentName == "__TEXT" }),
@@ -49,6 +52,14 @@ extension MachOImage {
             let names = UnsafePointer<CChar>(bitPattern: base &+ UInt(table.stroff))
         else { return nil }
         return (symbols, names, Int(table.nsyms))
+    }
+
+    var linkEditIndirectSymbols32: [IndirectSymbol]? {
+        guard let table = loadCommands.info(of: LoadCommand.dysymtab), let base = linkEditBase32,
+            let start = UnsafePointer<UInt32>(bitPattern: base &+ UInt(table.indirectsymoff))
+        else { return nil }
+        return UnsafeBufferPointer(start: start, count: Int(table.nindirectsyms))
+            .map(IndirectSymbol.init(rawValue:))
     }
 
     var exportTrie32: UnsafeBufferPointer<UInt8>? {
@@ -175,8 +186,20 @@ package struct OriginalImageMetadata {
         return data
     }
 
-    package func chainedPointers() throws -> [Pointer] {
-        guard let fixups = file.dyldChainedFixups, let starts = fixups.startsInImage else {
+    func chainedFixups() throws -> MachOFile.DyldChainedFixups {
+        #if arch(arm64_32)
+        guard !file.hasHighLinkEditAddresses32 else {
+            throw unavailable("MachOKit cannot map the original fixups at this 32-bit VM address")
+        }
+        #endif
+        guard let fixups = file.dyldChainedFixups else {
+            throw unavailable("chain starts are unavailable")
+        }
+        return fixups
+    }
+
+    func chainedPointers(in fixups: MachOFile.DyldChainedFixups) throws -> [Pointer] {
+        guard let starts = fixups.startsInImage else {
             throw ABIResolutionError.metadataUnavailable(
                 "Original chained fixups are unavailable: \(image.path)"
             )
@@ -357,7 +380,7 @@ package struct OriginalImageMetadata {
     /// An original local pointer target, independent of mutable loaded slots.
     package func pointerTargets() throws -> [UInt64: UInt64] {
         var targets: [UInt64: UInt64] = [:]
-        for entry in try chainedPointers() {
+        for entry in try chainedPointers(in: chainedFixups()) {
             let info = entry.info
             guard let rebase = info.rebase else { continue }
             let target = try unslidTarget(of: rebase, format: info.pointerFormat)

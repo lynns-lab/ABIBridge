@@ -184,28 +184,21 @@ package struct ImportMetadata {
         {
             return try chained()
         }
-        // dyld strips the bind streams from shared-cache images.
-        let hasBindings =
-            macho.dyldInfoCommand.map {
-                $0.bind_size != 0 || $0.lazy_bind_size != 0 || $0.weak_bind_size != 0
-            } ?? false
-        if !hasBindings {
-            if image.path.withCString({ ABIImageIsInSharedCache($0) }) {
-                throw unavailable("the shared-cache image has no recoverable binding metadata")
+        if let info = macho.dyldInfoCommand,
+            info.bind_size != 0 || info.lazy_bind_size != 0 || info.weak_bind_size != 0
+        {
+            #if arch(arm64_32)
+            if macho.hasHighLinkEditAddresses32 {
+                // MachOFile reads bind opcodes directly at their file offsets.
+                return try bindings(in: OriginalImageMetadata(image: image).file)
             }
-            guard let table = macho.loadCommands.info(of: LoadCommand.dysymtab),
-                table.nindirectsyms != 0 || table.nextrel != 0
-            else { return [] }
+            #endif
+            return try bindings(in: macho)
         }
-        #if arch(arm64_32)
-        if macho.requiresFileBackedImports {
-            return try legacy(in: OriginalImageMetadata(image: image).file)
-        }
-        #endif
-        return try legacy(in: macho)
+        return try indirect()
     }
 
-    func legacy(in source: some MachORepresentable) throws -> [RuntimeImportedReference] {
+    func bindings(in source: some MachORepresentable) throws -> [RuntimeImportedReference] {
         let normal = source.bindOperations.map(Array.init) ?? []
         let lazy = source.lazyBindOperations.map(Array.init) ?? []
         let weak = source.weakBindOperations.map(Array.init) ?? []
@@ -234,16 +227,14 @@ package struct ImportMetadata {
             }
             return result
         }
-        return try indirect(in: source)
+        return try indirect()
     }
 
     package func chained() throws -> [RuntimeImportedReference] {
         let original = try OriginalImageMetadata(image: image)
-        guard let fixups = original.file.dyldChainedFixups else {
-            throw unavailable("chain starts are unavailable")
-        }
+        let fixups = try original.chainedFixups()
         let imports = fixups.imports
-        return try original.chainedPointers().compactMap { entry in
+        return try original.chainedPointers(in: fixups).compactMap { entry in
             guard let bind = entry.info.bind else { return nil }
             guard imports.indices.contains(bind.ordinal) else {
                 throw unavailable("chained import ordinal is out of range")
@@ -364,13 +355,15 @@ package struct ImportMetadata {
         return result
     }
 
-    func indirect(in source: some MachORepresentable) throws -> [RuntimeImportedReference] {
+    package func indirect() throws -> [RuntimeImportedReference] {
+        if image.path.withCString({ ABIImageIsInSharedCache($0) }) {
+            throw unavailable("the shared-cache image has no recoverable binding metadata")
+        }
         if let table = macho.loadCommands.info(of: LoadCommand.dysymtab), table.nextrel != 0 {
             throw unavailable("classic external relocations require their original addend storage")
         }
-        guard let indirect = source.indirectSymbols else { return [] }
-        let table = Array(indirect)
-        let symbols = Array(source.symbols)
+        guard let table = macho.nativeIndirectSymbols else { return [] }
+        let symbols = macho.nativeSymbols
         let width = MemoryLayout<UnsafeRawPointer>.size
         var result: [RuntimeImportedReference] = []
         for section in macho.nativeSections {
@@ -390,13 +383,12 @@ package struct ImportMetadata {
                 // Preserve the physical slot index when local/absolute entries
                 // are skipped; filtering the table before enumeration shifts it.
                 guard let index = table[start + slot].index else { continue }
-                guard symbols.indices.contains(index) else {
+                guard let symbols, index < symbols.numberOfSymbols else {
                     throw unavailable("indirect symbol index is out of range")
                 }
-                let symbol = symbols[index]
-                guard let descriptor = symbol.nlist.symbolDescription else {
-                    throw unavailable("indirect symbol description is unavailable")
-                }
+                let symbol = symbols.symbols[index]
+                let name = symbols.stringBase.advanced(by: Int(symbol.n_un.n_strx))
+                let descriptor = SymbolDescription(rawValue: Int32(symbol.n_desc))
                 let ordinal =
                     descriptor.libraryOrdinal == 255
                     ? -1 : descriptor.libraryOrdinal == 254 ? -2 : Int(descriptor.libraryOrdinal)
@@ -404,7 +396,7 @@ package struct ImportMetadata {
                     UInt64(section.layout.addr) - segments[segment].address + UInt64(slot * width)
                 result.append(
                     try reference(
-                        symbol.name,
+                        String(cString: name),
                         ordinal: ordinal,
                         weak: descriptor.contains(.weak_ref),
                         lazy: type != .non_lazy_symbol_pointers,

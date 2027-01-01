@@ -51,7 +51,7 @@ struct ImportIndexTests {
         #expect(index === (try resolver.importIndex(for: image)))
         if !chained {
             let file = try OriginalImageMetadata(image: image).file
-            let fromFile = try ImportMetadata(image: image).legacy(in: file)
+            let fromFile = try ImportMetadata(image: image).bindings(in: file)
             #expect(fromFile.map(\.symbol) == index.references.map(\.symbol))
             #expect(fromFile.map(\.address) == index.references.map(\.address))
         }
@@ -350,12 +350,8 @@ struct ImportIndexTests {
         let table = try #require(metadata.macho.indirectSymbols)
         #expect(table.contains { $0.isLocal })
         let complete = try resolver.importIndex(for: ownSymbol.image)
-        let indirect = try metadata.indirect(in: metadata.macho)
+        let indirect = try metadata.indirect()
         #expect(!indirect.isEmpty)
-        let file = try OriginalImageMetadata(image: ownSymbol.image).file
-        let fromFile = try metadata.indirect(in: file)
-        #expect(fromFile.map(\.symbol) == indirect.map(\.symbol))
-        #expect(fromFile.map(\.address) == indirect.map(\.address))
         // Independently decoded chained/bind metadata is the oracle for the
         // indirect table's physical addresses, including positions after locals.
         for reference in indirect {
