@@ -14,7 +14,7 @@ let package = Package(
         .iOS("18.0"),
         .macOS("15.0"),
         .visionOS("2.0"),
-        .watchOS("27.0"),
+        .watchOS("11.0"),
         .tvOS("18.0"),
     ],
     products: [
@@ -24,7 +24,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/p-x9/MachOKit.git", exact: "0.57.0"),
         .package(url: "https://github.com/p-x9/swift-objc-dump.git", exact: "0.9.0"),
-        .package(url: "https://github.com/lynnswap/ZDLibffi.git", exact: "0.380.1"),
+        .package(url: "https://github.com/lynns-lab/ZDLibffi.git", exact: "0.383.1"),
     ],
     targets: [
         .target(

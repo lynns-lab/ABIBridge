@@ -19,6 +19,7 @@ def main():
     for target, sdk_name in [
         ("arm64-apple-macos15.0", "macosx"),
         ("arm64e-apple-ios18.0", "iphoneos"),
+        ("arm64_32-apple-watchos11.0", "watchos"),
     ]:
         directory = output / target
         directory.mkdir(parents=True, exist_ok=True)
@@ -34,8 +35,9 @@ def main():
             "-o", str(ir_path))
         ir = ir_path.read_text()
         calls = {}
+        enum_result = "{ i32, i32, i8 }" if target.startswith("arm64_32") else "{ i64, i8 }"
         for name, result in [("probeVector", "{ ptr, double, double }"),
-                             ("probeChoice", "{ i64, i8 }"), ("probeLarge", "void")]:
+                             ("probeChoice", enum_result), ("probeLarge", "void")]:
             body = re.search(r'^define swiftcc[^\n]*' + name + r'y[^\n]*\{.*?^}', ir, re.M | re.S)
             if body is None:
                 raise RuntimeError(f"{target}: missing {name}")

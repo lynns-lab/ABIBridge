@@ -7,7 +7,7 @@ import Testing
 private final class OptionalClosureOwner {}
 
 /// A conformance stating that `OptionalScreenNumber?` passes by address,
-/// where Swift passes it in a register.
+/// where Swift passes it in registers.
 extension Optional: ABIBridgeSwiftValue where Wrapped == OptionalScreenNumber {
     public static var swiftABIType: NativeType {
         try! .opaque(named: "Optional<OptionalScreenNumber>")
@@ -62,9 +62,8 @@ struct SwiftOptionalValueTests {
         #expect(try unsafe pair.unsafeInvoke(nil) == nil)
     }
 
-    /// Swift passes these Optionals as their enum storage in integer
-    /// registers: `UInt32?` in one, `Int64?` and `Double?` as a payload and a
-    /// tag byte, `Bool?` in one byte, and a pointer with nil as null.
+    /// Swift splits enum storage into pointer-sized integer components.
+    /// `Bool?` uses a spare bit pattern and a nil pointer uses the null address.
     @Test func optionalScalarsAndPointersPassByValue() async throws {
         let runtime = ABIRuntime.shared
         let increment = try await runtime.resolve(
@@ -251,7 +250,12 @@ struct SwiftOptionalValueTests {
         let frozenOptional = try await runtime.resolve(
             .swift(.type("Swift.Optional", genericArguments: [.type(OptionalFrozenRecord.self)]))
         )
-        abis[frozenOptional] = try .opaque(named: "Optional<OptionalFrozenRecord>")
+        // The Optional passes indirectly on arm64_32. Three floating-point
+        // registers disagree with both that convention and the 64-bit one.
+        abis[frozenOptional] = try .structure(
+            named: "Optional<OptionalFrozenRecord>",
+            fields: [.double, .double, .double]
+        )
         await #expect {
             _ = try await runtime.resolve(
                 .swift(
@@ -288,7 +292,7 @@ struct SwiftOptionalValueTests {
         let uint32 = try await runtime.resolve(.swift(.type("Swift.UInt32")))
         let abi = try NativeType.structure(
             named: "Optional<Payload>",
-            fields: [.uint64, .int64, .uint8]
+            fields: Array(repeating: .uint8, count: MemoryLayout<Payload?>.size)
         )
         // The UInt32 entry makes ABIBridge read the tuple's other element.
         for entries: [NativeSwiftType: NativeType] in [[:], [uint32: .uint32]] {
@@ -398,9 +402,13 @@ struct SwiftOptionalValueTests {
         let frozen = try await runtime.resolve(
             .swift(.type("ManagedSwiftFixtures.OptionalFrozenRecord"))
         )
+        let string = Array(
+            repeating: NativeType.uint,
+            count: MemoryLayout<String>.size / MemoryLayout<UInt>.size
+        )
         return [
             record: try .opaque(named: record.name),
-            frozen: try .structure(named: "OptionalFrozenRecord", fields: [.uint64, .uint64, .int64]),
+            frozen: try .structure(named: "OptionalFrozenRecord", fields: string + [.int64]),
         ]
     }
 
@@ -987,7 +995,8 @@ struct SwiftOptionalValueTests {
 
     @Test func optionalsKeepTheirOwnPassingConvention() async throws {
         let runtime = ABIRuntime.shared
-        // The tuple alone needs five registers, but its Optional is three words.
+        // The tuple has five elements. Its Optional takes three integer
+        // registers on arm64 and arm64e and passes indirectly on arm64_32.
         let first = try await runtime.resolve(
             .swift(
                 .function(

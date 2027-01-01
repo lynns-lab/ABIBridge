@@ -49,6 +49,12 @@ struct ImportIndexTests {
         let image = try #require(resolver.images(matching: .path(consumer.libraryURL)).first)
         let index = try resolver.importIndex(for: image)
         #expect(index === (try resolver.importIndex(for: image)))
+        if !chained {
+            let file = try OriginalImageMetadata(image: image).file
+            let fromFile = try ImportMetadata(image: image).bindings(in: file)
+            #expect(fromFile.map(\.symbol) == index.references.map(\.symbol))
+            #expect(fromFile.map(\.address) == index.references.map(\.address))
+        }
         let declaration = NativeDeclaration(name: "\(namespace)::add(int, int)", language: .cxx)
         let add = try #require(index.matches(declaration).only)
         #expect(add.libraryName == provider.libraryURL.path)

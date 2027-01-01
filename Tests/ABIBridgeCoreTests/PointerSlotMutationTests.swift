@@ -122,8 +122,8 @@ struct PointerSlotMutationTests {
         #expect(
             vm_protect(
                 mach_task_self_,
-                UInt(bitPattern: pages.pointer),
-                UInt(pages.size),
+                vm_address_t(UInt(bitPattern: pages.pointer)),
+                vm_size_t(pages.size),
                 1,
                 VM_PROT_READ
             ) == KERN_SUCCESS

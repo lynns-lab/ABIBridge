@@ -15,6 +15,11 @@
 // The runtime entry points and descriptor layouts are part of Swift's ABI.
 // https://github.com/swiftlang/swift/blob/swift-6.3-RELEASE/include/swift/Runtime/RuntimeFunctions.def
 namespace {
+#if __LP64__
+using ImageHeader = mach_header_64;
+#else
+using ImageHeader = mach_header;
+#endif
 struct MetadataResponse { const void *value; uintptr_t state; };
 }
 extern "C" const void *swift_conformsToProtocol(const void *, const void *);
@@ -208,7 +213,7 @@ size_t ABISwiftImageConformanceDescriptors(const void *address, const void *prot
     Dl_info image{};
     if (!dladdr(address, &image)) return 0;
     unsigned long size = 0;
-    auto header = static_cast<const mach_header_64 *>(image.dli_fbase);
+    auto header = static_cast<const ImageHeader *>(image.dli_fbase);
     auto section = reinterpret_cast<const char *>(getsectiondata(header, "__TEXT", "__swift5_proto", &size));
     size_t count = 0;
     // Each record is a direct relative reference to a conformance descriptor,
@@ -786,7 +791,7 @@ bool ABISwiftModuleSetsAddressableForDependencies(const void *metadata) {
     const char *module = descriptor ? declaringModule(descriptor) : nullptr;
     Dl_info image{};
     if (!module || !dladdr(descriptor, &image)) return false;
-    auto header = static_cast<const mach_header_64 *>(image.dli_fbase);
+    auto header = static_cast<const ImageHeader *>(image.dli_fbase);
     // Noncopyable types are recorded separately from older runtimes' view.
     for (const char *name : {"__swift5_types", "__swift5_types2"}) {
         unsigned long size = 0;
@@ -955,7 +960,7 @@ ABISwiftSyntax *ABICopySwiftAssociatedTypeSyntax(const void *metadata, const voi
     Dl_info image{};
     if (!dladdr(ABISwiftConformanceDescriptor(witness), &image)) return nullptr;
     unsigned long size = 0;
-    auto header = static_cast<const mach_header_64 *>(image.dli_fbase);
+    auto header = static_cast<const ImageHeader *>(image.dli_fbase);
     auto section = reinterpret_cast<const char *>(getsectiondata(header, "__TEXT", "__swift5_assocty", &size));
     if (!section) return nullptr;
     const void *protocolType = ABISwiftProtocolTypeMetadata(protocol);

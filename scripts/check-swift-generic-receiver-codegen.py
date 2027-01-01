@@ -23,7 +23,7 @@ def main():
 ''')
     reports = []
     for target, sdk_name in [('arm64-apple-macos15.0', 'macosx'),
-                             ('arm64e-apple-ios18.0', 'iphoneos')]:
+                             ('arm64e-apple-ios18.0', 'iphoneos'), ('arm64_32-apple-watchos11.0', 'watchos')]:
         directory = output / target
         directory.mkdir(exist_ok=True)
         sdk = run('xcrun', '--sdk', sdk_name, '--show-sdk-path').strip()

@@ -150,11 +150,15 @@ package final class RuntimeImportedFunctionSelection: @unchecked Sendable {
                 }
                 // Only reject the actual lazy binder entry, not every record
                 // originating in the lazy stream. Do not warm up arbitrary calls.
-                if image.sections.contains(where: { section in
-                    let start = Int64(section.address) + reference.image.identity.slide
-                    return section.sectionName == "__stub_helper"
-                        && UInt64(bits) >= UInt64(bitPattern: start)
-                        && UInt64(bits) - UInt64(bitPattern: start) < UInt64(section.size)
+                if image.nativeSections.contains(where: { section in
+                    guard section.sectionName == "__stub_helper",
+                        let start = SymbolIndex.slid(
+                            UInt64(section.layout.addr),
+                            by: reference.image.identity.slide
+                        )
+                    else { return false }
+                    return UInt64(bits) >= start
+                        && UInt64(bits) - start < UInt64(section.layout.size)
                 }) {
                     throw ABIResolutionError.unsupportedDeclaration(
                         "The import is still lazy-bound; call it normally before installing its hook."

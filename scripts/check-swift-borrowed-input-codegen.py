@@ -10,7 +10,7 @@ input only where Swift passes it alike with or without the dependency,
 and leaves every other input undecided.
 
 This check compiles Tests/ArchitectureValidation/CompilerProbes/BorrowedInputs
-for arm64 and arm64e at -Onone and -O, and fails when one of these
+for arm64, arm64e, and arm64_32 at -Onone and -O, and fails when one of these
 facts changes:
 
 - the mangled names of functions whose results borrow from different inputs
@@ -43,6 +43,7 @@ import subprocess
 TARGETS = [
     ("arm64-apple-macos15.0", "macosx"),
     ("arm64e-apple-ios18.0", "iphoneos"),
+    ("arm64_32-apple-watchos11.0", "watchos"),
 ]
 OPTIMIZATIONS = ["-Onone", "-O"]
 MODULE = "BorrowedInputs"

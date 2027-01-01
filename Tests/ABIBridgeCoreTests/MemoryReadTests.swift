@@ -22,9 +22,9 @@ struct MemoryReadTests {
         let expected = withUnsafeMutablePointer(to: &byte) {
             vm_read_overwrite(
                 mach_task_self_,
-                UInt(bitPattern: address) + UInt(page),
+                vm_address_t(UInt(bitPattern: address) + UInt(page)),
                 1,
-                UInt(bitPattern: $0),
+                vm_address_t(UInt(bitPattern: $0)),
                 &copied
             )
         }

@@ -81,6 +81,7 @@ NON_BITWISE_TAKABLE = 0x00100000
 TARGETS = [
     ("arm64-apple-macos15.0", "macosx"),
     ("arm64e-apple-ios18.0", "iphoneos"),
+    ("arm64_32-apple-watchos11.0", "watchos"),
 ]
 
 

@@ -3,6 +3,96 @@ import MachO
 import MachOKit
 import Darwin
 
+extension MachORepresentable {
+    // MachOKit 0.57.0 converts both segment addresses to Int when accessing
+    // loaded bind streams or resolving a file-backed __LINKEDIT slice.
+    var hasHighLinkEditAddresses32: Bool {
+        segments32.contains {
+            $0.vmaddr > Int32.max && ($0.segmentName == "__LINKEDIT" || $0.segmentName == "__TEXT")
+        }
+    }
+}
+
+// MachOKit's protocol accessors convert addresses to Int. Shared-cache addresses
+// on arm64_32 can use the high bit, so read the unsigned Mach-O fields directly.
+extension MachOImage {
+    #if arch(arm64_32)
+    var nativeSections: [MachOKit.Section] { sections32 }
+    var nativeSegments: AnySequence<SegmentCommand> { segments32 }
+    var nativeSymbols: Symbols32? { linkEditSymbols32 }
+    var nativeIndirectSymbols: [IndirectSymbol]? { linkEditIndirectSymbols32 }
+    #else
+    var nativeSections: [Section64] { sections64 }
+    var nativeSegments: AnySequence<SegmentCommand64> { segments64 }
+    var nativeSymbols: Symbols64? { symbols64 }
+    var nativeIndirectSymbols: [IndirectSymbol]? { indirectSymbols.map(Array.init) }
+    #endif
+
+    var dyldInfoCommand: dyld_info_command? {
+        (loadCommands.info(of: LoadCommand.dyldInfo)
+            ?? loadCommands.info(of: LoadCommand.dyldInfoOnly))?.layout
+    }
+
+    // Keep the arithmetic unsigned until the file offset has been applied.
+    private var linkEditBase32: UInt? {
+        guard let text = segments32.first(where: { $0.segmentName == "__TEXT" }),
+            let linkedit = segments32.first(where: { $0.segmentName == "__LINKEDIT" })
+        else { return nil }
+        return UInt(bitPattern: ptr) &- UInt(text.vmaddr) &+ UInt(linkedit.vmaddr)
+            &- UInt(linkedit.fileoff)
+    }
+
+    typealias Symbols32 = (
+        symbols: UnsafePointer<nlist>, stringBase: UnsafePointer<CChar>, numberOfSymbols: Int
+    )
+
+    var linkEditSymbols32: Symbols32? {
+        guard let table = loadCommands.info(of: LoadCommand.symtab), let base = linkEditBase32,
+            let symbols = UnsafePointer<nlist>(bitPattern: base &+ UInt(table.symoff)),
+            let names = UnsafePointer<CChar>(bitPattern: base &+ UInt(table.stroff))
+        else { return nil }
+        return (symbols, names, Int(table.nsyms))
+    }
+
+    var linkEditIndirectSymbols32: [IndirectSymbol]? {
+        guard let table = loadCommands.info(of: LoadCommand.dysymtab), let base = linkEditBase32,
+            let start = UnsafePointer<UInt32>(bitPattern: base &+ UInt(table.indirectsymoff))
+        else { return nil }
+        return UnsafeBufferPointer(start: start, count: Int(table.nindirectsyms))
+            .map(IndirectSymbol.init(rawValue:))
+    }
+
+    var exportTrie32: UnsafeBufferPointer<UInt8>? {
+        let offset: UInt32
+        let size: UInt32
+        if let info = dyldInfoCommand {
+            offset = info.export_off
+            size = info.export_size
+        } else if let exports = loadCommands.info(of: LoadCommand.dyldExportsTrie) {
+            offset = exports.dataoff
+            size = exports.datasize
+        } else {
+            return nil
+        }
+        guard size > 0, let base = linkEditBase32,
+            let start = UnsafePointer<UInt8>(bitPattern: base &+ UInt(offset))
+        else { return nil }
+        return UnsafeBufferPointer(start: start, count: Int(size))
+    }
+}
+
+extension MachOFile {
+    #if arch(arm64_32)
+    var nativeSections: [MachOKit.Section] { sections32 }
+    var nativeSegments: AnySequence<SegmentCommand> { segments32 }
+    var nativeSymbols: Symbols? { symbols32 }
+    #else
+    var nativeSections: [Section64] { sections64 }
+    var nativeSegments: AnySequence<SegmentCommand64> { segments64 }
+    var nativeSymbols: Symbols64? { symbols64 }
+    #endif
+}
+
 package struct OriginalImageMetadata {
     package let image: NativeImage
     package let file: MachOFile
@@ -96,8 +186,20 @@ package struct OriginalImageMetadata {
         return data
     }
 
-    package func chainedPointers() throws -> [Pointer] {
-        guard let fixups = file.dyldChainedFixups, let starts = fixups.startsInImage else {
+    func chainedFixups() throws -> MachOFile.DyldChainedFixups {
+        #if arch(arm64_32)
+        guard !file.hasHighLinkEditAddresses32 else {
+            throw unavailable("MachOKit cannot map the original fixups at this 32-bit VM address")
+        }
+        #endif
+        guard let fixups = file.dyldChainedFixups else {
+            throw unavailable("chain starts are unavailable")
+        }
+        return fixups
+    }
+
+    func chainedPointers(in fixups: MachOFile.DyldChainedFixups) throws -> [Pointer] {
+        guard let starts = fixups.startsInImage else {
             throw ABIResolutionError.metadataUnavailable(
                 "Original chained fixups are unavailable: \(image.path)"
             )
@@ -278,7 +380,7 @@ package struct OriginalImageMetadata {
     /// An original local pointer target, independent of mutable loaded slots.
     package func pointerTargets() throws -> [UInt64: UInt64] {
         var targets: [UInt64: UInt64] = [:]
-        for entry in try chainedPointers() {
+        for entry in try chainedPointers(in: chainedFixups()) {
             let info = entry.info
             guard let rebase = info.rebase else { continue }
             let target = try unslidTarget(of: rebase, format: info.pointerFormat)
@@ -296,16 +398,16 @@ package struct OriginalImageMetadata {
         guard !unslid.overflow else { throw unavailable("original relative address overflow") }
         let location = UInt64(bitPattern: unslid.partialValue)
         guard
-            let segment = file.segments.first(where: {
-                location >= UInt64($0.virtualMemoryAddress)
-                    && location - UInt64($0.virtualMemoryAddress) < UInt64($0.fileSize)
+            let segment = file.nativeSegments.first(where: {
+                location >= UInt64($0.vmaddr)
+                    && location - UInt64($0.vmaddr) < UInt64($0.filesize)
             })
         else { throw unavailable("relative field is not file-backed") }
-        let offset = location - UInt64(segment.virtualMemoryAddress)
-        guard UInt64(segment.fileSize) - offset >= 4 else {
+        let offset = location - UInt64(segment.vmaddr)
+        guard UInt64(segment.filesize) - offset >= 4 else {
             throw unavailable("relative field exceeds its file-backed range")
         }
-        let position = UInt64(segment.fileOffset).addingReportingOverflow(offset)
+        let position = UInt64(segment.fileoff).addingReportingOverflow(offset)
         guard !position.overflow, let position = Int(exactly: position.partialValue) else {
             throw unavailable("relative field file offset overflow")
         }

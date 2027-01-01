@@ -122,9 +122,11 @@ private func invoke<Result>(
 }
 
 struct RuntimeCallTests {
+    private static let unsignedWord = MemoryLayout<UInt>.size == 8 ? ABIValueUInt64 : ABIValueUInt32
+
     @Test func variadicCInterfaceUsesThePlatformAnonymousArgumentConvention() throws {
         let pointer = try RuntimeValueType(scalar: ABIValuePointer)
-        let count = try RuntimeValueType(scalar: ABIValueUInt64)
+        let count = try RuntimeValueType(scalar: Self.unsignedWord)
         let integer = try RuntimeValueType(scalar: ABIValueInt32)
         let floating = try RuntimeValueType(scalar: ABIValueDouble)
         let interface = try RuntimeCCallInterface(
@@ -137,7 +139,7 @@ struct RuntimeCallTests {
         defer { buffer.deallocate() }
         try "%d %.1f".withCString { format in
             let arguments = [
-                CallStorage(buffer), CallStorage(UInt64(64)), CallStorage(format),
+                CallStorage(buffer), CallStorage(UInt(64)), CallStorage(format),
                 CallStorage(Int32(7)), CallStorage(Double(2.5)),
             ]
             var result: Int32 = 0, failure: OpaquePointer?
@@ -209,11 +211,17 @@ struct RuntimeCallTests {
 
     @Test func tupleLoweringReturnsAnOwnedManagedValue() throws {
         typealias Value = (Int64, String)
-        let word = try RuntimeValueType(scalar: ABIValueInt64)
-        let string = try RuntimeValueType(fields: [word, word])
+        let integer = try RuntimeValueType(scalar: ABIValueInt64)
+        let word = try RuntimeValueType(scalar: Self.unsignedWord)
+        let string = try RuntimeValueType(
+            fields: Array(
+                repeating: word,
+                count: MemoryLayout<String>.size / MemoryLayout<UInt>.size
+            )
+        )
         let tuple = try #require(RuntimeTupleMetadata(Value.self)).layout(
             for: Value.self,
-            fields: [word, string]
+            fields: [integer, string]
         )
         let interface = try RuntimeSwiftCallInterface(result: tuple, parameters: [tuple])
         let symbol = try CallSymbols.resolve(

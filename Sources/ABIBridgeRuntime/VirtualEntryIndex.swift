@@ -59,14 +59,15 @@ package final class VirtualEntryIndex: Sendable {
         self.image = image
         let original = try OriginalImageMetadata(image: image)
         let file = original.file
+        let fixups = try original.chainedFixups()
         headerOffset = file.headerStartOffset
-        segments = file.segments.compactMap { segment in
-            guard let address = UInt64(exactly: segment.virtualMemoryAddress),
-                let size = UInt64(exactly: segment.virtualMemorySize),
-                let offset = UInt64(exactly: segment.fileOffset),
-                let fileSize = UInt64(exactly: segment.fileSize)
-            else { return nil }
-            return OriginalSegment(address: address, size: size, file: offset, fileSize: fileSize)
+        segments = file.nativeSegments.map { segment in
+            OriginalSegment(
+                address: UInt64(segment.vmaddr),
+                size: UInt64(segment.vmsize),
+                file: UInt64(segment.fileoff),
+                fileSize: UInt64(segment.filesize)
+            )
         }
         do { source = Mutex(.success(try original.openReadHandle())) } catch {
             source = Mutex(
@@ -77,12 +78,12 @@ package final class VirtualEntryIndex: Sendable {
                 )
             )
         }
-        guard file.is64Bit else {
+        guard file.is64Bit == (MemoryLayout<UInt>.size == 8) else {
             throw ABIResolutionError.metadataUnavailable(
-                "Named virtual entries require a 64-bit absolute table"
+                "Named virtual entries require a native-width absolute table"
             )
         }
-        let code = file.sections.filter {
+        let code = file.nativeSections.filter {
             $0.flags.attributes.contains(.pure_instructions)
                 || $0.flags.attributes.contains(.some_instructions)
         }
@@ -90,13 +91,13 @@ package final class VirtualEntryIndex: Sendable {
         func add(_ name: String, at address: UInt64) {
             guard !name.isEmpty,
                 code.contains(where: {
-                    $0.address >= 0 && $0.size > 0 && address >= UInt64($0.address)
-                        && address - UInt64($0.address) < UInt64($0.size)
+                    address >= UInt64($0.layout.addr)
+                        && address - UInt64($0.layout.addr) < UInt64($0.layout.size)
                 })
             else { return }
             symbols[address, default: [:]][Array(name.utf8)] = name
         }
-        if let table = file.symbols64 {
+        if let table = file.nativeSymbols {
             for symbol in table {
                 guard case .sect(let address) = symbol.value else { continue }
                 add(symbol.name, at: address)
@@ -112,13 +113,13 @@ package final class VirtualEntryIndex: Sendable {
                 }
             }
         }
-        let imports = file.dyldChainedFixups?.imports ?? []
+        let imports = fixups.imports
         var targets: [UInt64: Result<Target, ABIResolutionError>] = [:]
-        for entry in try original.chainedPointers() {
-            guard entry.width == 8 else {
+        for entry in try original.chainedPointers(in: fixups) {
+            guard entry.width == MemoryLayout<UInt>.size else {
                 targets[entry.address] = .failure(
                     .metadataUnavailable(
-                        "Original virtual entry uses a non-64-bit fixup; supply explicit adapter metadata"
+                        "Original virtual entry uses a fixup of the wrong width; supply explicit adapter metadata"
                     )
                 )
                 continue
@@ -134,7 +135,7 @@ package final class VirtualEntryIndex: Sendable {
                     }
                     let item = ImportMetadata.chainedImport(imports[bind.ordinal])
                     guard bind.signExtendedAddend &+ UInt64(bitPattern: item.addend) == 0,
-                        let name = file.dyldChainedFixups?.symbolName(for: item.nameOffset)
+                        let name = fixups.symbolName(for: item.nameOffset)
                     else {
                         throw ABIResolutionError.metadataUnavailable(
                             "Virtual entry needs a named zero-addend binding"
@@ -180,13 +181,13 @@ package final class VirtualEntryIndex: Sendable {
             )
         }
         let offset = unslid - segment.address
-        guard segment.size - offset >= 8 else {
+        guard segment.size - offset >= MemoryLayout<UInt>.size else {
             throw ABIResolutionError.metadataUnavailable(
                 "Original virtual entry exceeds its segment"
             )
         }
         if offset >= segment.fileSize { return true }
-        guard segment.fileSize - offset >= 8 else {
+        guard segment.fileSize - offset >= MemoryLayout<UInt>.size else {
             throw ABIResolutionError.metadataUnavailable(
                 "Original virtual entry crosses its file-backed range"
             )
@@ -204,7 +205,7 @@ package final class VirtualEntryIndex: Sendable {
             )
         }
         return try source.withLock { result in
-            try OriginalImageMetadata.read(UInt64.self, from: result.get(), at: final.partialValue)
+            try OriginalImageMetadata.read(UInt.self, from: result.get(), at: final.partialValue)
                 == 0
         }
     }
@@ -223,7 +224,7 @@ package final class VirtualEntryIndex: Sendable {
         let key = DeclarationKey.make(name)
         var found: [RuntimeVirtualEntryResolution] = []
         for index in 0..<entryCount {
-            let address = UInt64(addressPoint) + UInt64(index) * 8
+            let address = UInt64(addressPoint) + UInt64(index) * UInt64(MemoryLayout<UInt>.stride)
             guard let target = targets[address] else {
                 if try originalNull(at: address) { continue }
                 throw ABIResolutionError.metadataUnavailable(
