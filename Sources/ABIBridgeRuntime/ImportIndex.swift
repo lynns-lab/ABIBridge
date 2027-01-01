@@ -184,14 +184,32 @@ package struct ImportMetadata {
         {
             return try chained()
         }
-        // dyld clears the bind streams in cached images. Constructing even an empty
-        // MachOKit sequence would convert the __LINKEDIT address to a signed Int.
-        if let info = macho.dyldInfoCommand,
-            info.bind_size != 0 || info.lazy_bind_size != 0 || info.weak_bind_size != 0
-        {
-            let normal = macho.bindOperations.map(Array.init) ?? []
-            let lazy = macho.lazyBindOperations.map(Array.init) ?? []
-            let weak = macho.weakBindOperations.map(Array.init) ?? []
+        // dyld strips the bind streams from shared-cache images.
+        let hasBindings =
+            macho.dyldInfoCommand.map {
+                $0.bind_size != 0 || $0.lazy_bind_size != 0 || $0.weak_bind_size != 0
+            } ?? false
+        if !hasBindings {
+            if image.path.withCString({ ABIImageIsInSharedCache($0) }) {
+                throw unavailable("the shared-cache image has no recoverable binding metadata")
+            }
+            guard let table = macho.loadCommands.info(of: LoadCommand.dysymtab),
+                table.nindirectsyms != 0 || table.nextrel != 0
+            else { return [] }
+        }
+        #if arch(arm64_32)
+        if macho.requiresFileBackedImports {
+            return try legacy(in: OriginalImageMetadata(image: image).file)
+        }
+        #endif
+        return try legacy(in: macho)
+    }
+
+    func legacy(in source: some MachORepresentable) throws -> [RuntimeImportedReference] {
+        let normal = source.bindOperations.map(Array.init) ?? []
+        let lazy = source.lazyBindOperations.map(Array.init) ?? []
+        let weak = source.weakBindOperations.map(Array.init) ?? []
+        if !normal.isEmpty || !lazy.isEmpty || !weak.isEmpty {
             var result = try opcodes(normal) + opcodes(lazy, lazy: true)
             var positions: [UInt64: Int] = [:]
             for (index, reference) in result.enumerated() { positions[reference.address] = index }
@@ -216,10 +234,7 @@ package struct ImportMetadata {
             }
             return result
         }
-        if image.path.withCString({ ABIImageIsInSharedCache($0) }) {
-            throw unavailable("the shared-cache image has no recoverable binding metadata")
-        }
-        return try indirect()
+        return try indirect(in: source)
     }
 
     package func chained() throws -> [RuntimeImportedReference] {
@@ -349,13 +364,13 @@ package struct ImportMetadata {
         return result
     }
 
-    package func indirect() throws -> [RuntimeImportedReference] {
-        if let relocations = macho.externalRelocations, relocations.contains(where: { _ in true }) {
+    func indirect(in source: some MachORepresentable) throws -> [RuntimeImportedReference] {
+        if let table = macho.loadCommands.info(of: LoadCommand.dysymtab), table.nextrel != 0 {
             throw unavailable("classic external relocations require their original addend storage")
         }
-        guard let indirect = macho.indirectSymbols else { return [] }
+        guard let indirect = source.indirectSymbols else { return [] }
         let table = Array(indirect)
-        let symbols = Array(macho.symbols)
+        let symbols = Array(source.symbols)
         let width = MemoryLayout<UnsafeRawPointer>.size
         var result: [RuntimeImportedReference] = []
         for section in macho.nativeSections {

@@ -21,6 +21,14 @@ extension MachOImage {
             ?? loadCommands.info(of: LoadCommand.dyldInfoOnly))?.layout
     }
 
+    // MachOKit 0.57.0 also converts these addresses to Int when constructing
+    // bind streams and indirect symbol tables. Its file reader uses offsets.
+    var requiresFileBackedImports: Bool {
+        segments32.contains {
+            $0.vmaddr > Int32.max && ($0.segmentName == "__LINKEDIT" || $0.segmentName == "__TEXT")
+        }
+    }
+
     // MachOKit 0.57.0 converts both VM addresses to Int before subtracting.
     // Keep the arithmetic unsigned until the file offset has been applied.
     private var linkEditBase32: UInt? {

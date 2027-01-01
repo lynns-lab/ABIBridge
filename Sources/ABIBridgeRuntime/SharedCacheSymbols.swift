@@ -119,8 +119,9 @@ package final class SharedCacheSymbols {
         var readers: [CapturedSymbols.Reader] = []
         switch source {
         case .loaded:
-            if let cache = loadedCache, let cacheSlide = cache.slide,
-                cacheSlide == image.identity.slide,
+            if let cache = loadedCache, let base = cache.mappingInfos?.first?.address,
+                SymbolIndex.slid(base, by: image.identity.slide)
+                    == UInt64(UInt(bitPattern: cache.ptr)),
                 UInt64(text.vmaddr) >= cache.mainCacheHeader.sharedRegionStart
             {
                 let offset =

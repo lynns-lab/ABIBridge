@@ -164,11 +164,22 @@ package struct RuntimeImageSnapshot: Sendable {
     package let identity: NativeImageIdentity
     package let path: String
 
+    static func displacement<Address: FixedWidthInteger & UnsignedInteger>(
+        header: Address,
+        dyldSlide: Int
+    ) -> Int64 {
+        if Address.bitWidth == 64 { return Int64(dyldSlide) }
+        // dyld passes an intptr_t. Recover the preferred address at pointer
+        // width before widening, since the displacement may not fit Int32.
+        let preferred = header &- Address(truncatingIfNeeded: dyldSlide)
+        return Int64(header) - Int64(preferred)
+    }
+
     package init(_ info: ABIImageInfo) {
         let uuid = UUID(uuid: info.uuid)
         identity = NativeImageIdentity(
             headerAddress: UInt64(info.header),
-            slide: Int64(info.slide),
+            slide: Self.displacement(header: info.header, dyldSlide: info.slide),
             loadGeneration: info.generation,
             uuid: uuid == UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) ? nil : uuid
         )

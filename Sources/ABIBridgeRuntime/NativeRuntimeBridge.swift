@@ -157,7 +157,7 @@ package func nativeResolvedSymbolImage(
     let identity = box.symbol.image.identity
     info.pointee = ABIImageInfo(
         header: UInt(identity.headerAddress),
-        slide: Int(identity.slide),
+        slide: Int(truncatingIfNeeded: identity.slide),
         generation: identity.loadGeneration,
         uuid: identity.uuid?.uuid ?? (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
         path: UnsafePointer(box.path)

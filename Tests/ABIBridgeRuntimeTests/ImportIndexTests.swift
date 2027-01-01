@@ -49,6 +49,12 @@ struct ImportIndexTests {
         let image = try #require(resolver.images(matching: .path(consumer.libraryURL)).first)
         let index = try resolver.importIndex(for: image)
         #expect(index === (try resolver.importIndex(for: image)))
+        if !chained {
+            let file = try OriginalImageMetadata(image: image).file
+            let fromFile = try ImportMetadata(image: image).legacy(in: file)
+            #expect(fromFile.map(\.symbol) == index.references.map(\.symbol))
+            #expect(fromFile.map(\.address) == index.references.map(\.address))
+        }
         let declaration = NativeDeclaration(name: "\(namespace)::add(int, int)", language: .cxx)
         let add = try #require(index.matches(declaration).only)
         #expect(add.libraryName == provider.libraryURL.path)
@@ -344,8 +350,12 @@ struct ImportIndexTests {
         let table = try #require(metadata.macho.indirectSymbols)
         #expect(table.contains { $0.isLocal })
         let complete = try resolver.importIndex(for: ownSymbol.image)
-        let indirect = try metadata.indirect()
+        let indirect = try metadata.indirect(in: metadata.macho)
         #expect(!indirect.isEmpty)
+        let file = try OriginalImageMetadata(image: ownSymbol.image).file
+        let fromFile = try metadata.indirect(in: file)
+        #expect(fromFile.map(\.symbol) == indirect.map(\.symbol))
+        #expect(fromFile.map(\.address) == indirect.map(\.address))
         // Independently decoded chained/bind metadata is the oracle for the
         // indirect table's physical addresses, including positions after locals.
         for reference in indirect {

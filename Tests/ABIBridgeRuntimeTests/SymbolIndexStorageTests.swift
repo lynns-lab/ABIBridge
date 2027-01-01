@@ -22,6 +22,19 @@ struct SymbolIndexStorageTests {
         }
     }
 
+    @Test func dyldSlidesCrossingTheSigned32BitBoundary() {
+        let high = RuntimeImageSnapshot.displacement(
+            header: UInt32(0xa400_0000),
+            dyldSlide: Int(Int32(bitPattern: 0xa400_0000))
+        )
+        #expect(SymbolIndex.slid(0x1000, by: high) == 0xa400_1000)
+        let low = RuntimeImageSnapshot.displacement(
+            header: UInt32(0x1000_0000),
+            dyldSlide: 0x5000_0000
+        )
+        #expect(SymbolIndex.slid(0xc000_1000, by: low) == 0x1000_1000)
+    }
+
     @Test func linkEditTablesAcrossTheSigned32BitBoundary() throws {
         let trie: [UInt8] = [0, 1, 65, 0, 5, 2, 0, 42, 0]
         var fixture = ImageMetadataFixture(
@@ -50,6 +63,7 @@ struct SymbolIndexStorageTests {
             let image = MachOImage(
                 ptr: try #require(UnsafePointer<mach_header>(bitPattern: UInt(address)))
             )
+            #expect(image.requiresFileBackedImports)
             let table = try #require(image.linkEditSymbols32)
             #expect(table.numberOfSymbols == 1)
             #expect(table.symbols[0].n_value == 0x8000_0080)
