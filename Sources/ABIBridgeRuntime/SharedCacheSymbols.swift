@@ -2,6 +2,26 @@ import Foundation
 import MachO
 import MachOKit
 
+#if arch(arm64_32)
+private typealias CacheNList = nlist
+private typealias CacheFileSymbols = MachOFile.Symbols
+
+private extension DyldCacheLocalSymbolsInfo {
+    func nativeSymbols(in cache: DyldCacheLoaded) -> MachOImage.Symbols? { symbols32(in: cache) }
+    func nativeSymbols(in cache: FullDyldCache) -> CacheFileSymbols? { symbols32(in: cache) }
+    func nativeSymbols(in cache: DyldCache) -> CacheFileSymbols? { symbols32(in: cache) }
+}
+#else
+private typealias CacheNList = nlist_64
+private typealias CacheFileSymbols = MachOFile.Symbols64
+
+private extension DyldCacheLocalSymbolsInfo {
+    func nativeSymbols(in cache: DyldCacheLoaded) -> MachOImage.Symbols64? { symbols64(in: cache) }
+    func nativeSymbols(in cache: FullDyldCache) -> CacheFileSymbols? { symbols64(in: cache) }
+    func nativeSymbols(in cache: DyldCache) -> CacheFileSymbols? { symbols64(in: cache) }
+}
+#endif
+
 package final class SharedCacheSymbols {
     private lazy var loadedCache = DyldCacheLoaded.current
     private lazy var fullCache = FullDyldCache.host
@@ -93,19 +113,19 @@ package final class SharedCacheSymbols {
             ptr: UnsafePointer<mach_header>(bitPattern: UInt(image.identity.headerAddress))!
         )
         guard macho.header.flags.contains(.dylib_in_cache),
-            macho.is64Bit,
-            let text = macho.segments64.first(where: { $0.segmentName == "__TEXT" })
+            macho.is64Bit == (MemoryLayout<UInt>.size == 8),
+            let text = macho.nativeSegments.first(where: { $0.segmentName == "__TEXT" })
         else { return nil }
         var readers: [CapturedSymbols.Reader] = []
         switch source {
         case .loaded:
             if let cache = loadedCache, let cacheSlide = cache.slide,
                 cacheSlide == image.identity.slide,
-                UInt64(text.virtualMemoryAddress) >= cache.mainCacheHeader.sharedRegionStart
+                UInt64(text.vmaddr) >= cache.mainCacheHeader.sharedRegionStart
             {
                 let offset =
-                    UInt64(text.virtualMemoryAddress) - cache.mainCacheHeader.sharedRegionStart
-                if let info = cache.localSymbolsInfo, let symbols = info.symbols64(in: cache),
+                    UInt64(text.vmaddr) - cache.mainCacheHeader.sharedRegionStart
+                if let info = cache.localSymbolsInfo, let symbols = info.nativeSymbols(in: cache),
                     let range = localRange(
                         offset,
                         table: cache.mainCacheHeader.uuid,
@@ -117,11 +137,11 @@ package final class SharedCacheSymbols {
                         withExtendedLifetime(cache) {
                             for index in range {
                                 let symbol = symbols.symbols.advanced(by: index).pointee
-                                guard case N_SECT = symbol.typeWithoutVisibility else {
+                                guard case N_SECT = typeWithoutVisibility(symbol.n_type) else {
                                     continue
                                 }
                                 let name = symbols.stringBase.advanced(by: Int(symbol.n_un.n_strx))
-                                record(name, symbol.n_value)
+                                record(name, UInt64(symbol.n_value))
                             }
                         }
                     }
@@ -132,13 +152,13 @@ package final class SharedCacheSymbols {
             if let cache = fullCache, let expectedUUID = image.identity.uuid,
                 let textAddress = fileTextAddress(
                     for: expectedUUID,
-                    loadedAddress: UInt64(text.virtualMemoryAddress),
+                    loadedAddress: UInt64(text.vmaddr),
                     in: cache
                 ),
                 textAddress >= cache.mainCacheHeader.sharedRegionStart
             {
                 let offset = textAddress - cache.mainCacheHeader.sharedRegionStart
-                if let info = cache.localSymbolsInfo, let symbols = info.symbols64(in: cache),
+                if let info = cache.localSymbolsInfo, let symbols = info.nativeSymbols(in: cache),
                     let range = localRange(
                         offset,
                         table: cache.mainCacheHeader.uuid,
@@ -251,11 +271,12 @@ package final class SharedCacheSymbols {
     private struct SymbolFile {
         let cache: DyldCache
         let info: DyldCacheLocalSymbolsInfo
-        let symbols: MachOFile.Symbols64
+        let symbols: CacheFileSymbols
         let mapping: MappedSymbols?
 
         init?(_ cache: DyldCache) {
-            guard let info = cache.localSymbolsInfo, let symbols = info.symbols64(in: cache) else {
+            guard let info = cache.localSymbolsInfo, let symbols = info.nativeSymbols(in: cache)
+            else {
                 return nil
             }
             self.cache = cache
@@ -299,7 +320,7 @@ package final class SharedCacheSymbols {
                 let symbolsOffset = Int(exactly: layout.nlistOffset),
                 symbolsOffset <= data.count - base,
                 let count = Int(exactly: layout.nlistCount),
-                count <= (data.count - base - symbolsOffset) / MemoryLayout<nlist_64>.stride
+                count <= (data.count - base - symbolsOffset) / MemoryLayout<CacheNList>.stride
             else { return nil }
             self.data = data
             symbolStart = base + symbolsOffset
@@ -316,14 +337,14 @@ package final class SharedCacheSymbols {
             data.withUnsafeBytes { bytes in
                 for index in range {
                     let entry = bytes.loadUnaligned(
-                        fromByteOffset: symbolStart + index * MemoryLayout<nlist_64>.stride,
-                        as: nlist_64.self
+                        fromByteOffset: symbolStart + index * MemoryLayout<CacheNList>.stride,
+                        as: CacheNList.self
                     )
-                    guard case N_SECT = entry.typeWithoutVisibility,
+                    guard case N_SECT = typeWithoutVisibility(entry.n_type),
                         let offset = Int(exactly: entry.n_un.n_strx), offset < strings.count
                     else { continue }
                     let name = bytes.baseAddress!.advanced(by: strings.lowerBound + offset)
-                    record(name.assumingMemoryBound(to: CChar.self), entry.n_value)
+                    record(name.assumingMemoryBound(to: CChar.self), UInt64(entry.n_value))
                 }
             }
         }

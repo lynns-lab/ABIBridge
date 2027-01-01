@@ -1,5 +1,5 @@
 {
-  "originHash" : "4d845e50c684fb731d1c48b26b1dec17711d1ddbd5e8e35636c3129ea0e19c70",
+  "originHash" : "b1d7384e95205e0fb61d10667c9cea09e1b8a6339732363db37d53edf9abd526",
   "pins" : [
     {
       "identity" : "machokit",
@@ -76,10 +76,10 @@
     {
       "identity" : "zdlibffi",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/lynnswap/ZDLibffi.git",
+      "location" : "https://github.com/lynns-lab/ZDLibffi.git",
       "state" : {
-        "revision" : "e9737c755088a4a3d2ba03f2ca5bfeadff9c09b2",
-        "version" : "0.380.1"
+        "revision" : "c77058e962ab7beb8690c1b81b05c91ac5c3add3",
+        "version" : "0.383.1"
       }
     }
   ],

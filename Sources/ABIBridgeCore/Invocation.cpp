@@ -82,25 +82,33 @@ ABIValueType *ABICreateStructType(
         return nullptr;
     }
     auto storage = std::make_shared<TypeStorage>();
-    size_t extent = 0, aggregateAlignment = 1;
-    // libffi's aggregate arithmetic is unchecked. Bridge buffers and Swift
-    // offsets need a signed addressable extent, including alignment padding.
+    size_t extent = 0;
+    unsigned short aggregateAlignment = 1;
+    // A layout can be inspected even when it exceeds libffi's call limits.
+    // Swift offsets and the padded size must still fit a signed pointer difference.
     constexpr size_t limit = std::numeric_limits<std::ptrdiff_t>::max();
+    storage->offsets.reserve(count);
     for (size_t index = 0; index < count; ++index) {
         if (!fields[index] || fields[index]->storage->swiftIndirect || fields[index]->storage->native()->type == FFI_TYPE_VOID) {
             fail(error, ABIFailureInvalidRequest, "A C aggregate field must have a value type.");
             return nullptr;
         }
         auto *field = fields[index]->storage->native();
+        if (field->size == 0) {
+            fail(error, ABIFailureUnsupportedDeclaration, "The aggregate cannot be represented by the platform C ABI.");
+            return nullptr;
+        }
         const size_t padding = (field->alignment - extent % field->alignment) % field->alignment;
         if (padding > limit - extent || field->size > limit - extent - padding) {
             fail(error, ABIFailureInvalidRequest, "The aggregate field extent is not representable.");
             return nullptr;
         }
-        extent += padding + field->size;
-        aggregateAlignment = std::max(aggregateAlignment, size_t(field->alignment));
+        extent += padding;
+        storage->offsets.push_back(extent);
+        extent += field->size;
+        aggregateAlignment = std::max(aggregateAlignment, field->alignment);
         storage->fields.push_back(fields[index]->storage);
-        storage->elements.push_back(fields[index]->storage->native());
+        storage->elements.push_back(field);
     }
     const size_t tailPadding = (aggregateAlignment - extent % aggregateAlignment) % aggregateAlignment;
     if (tailPadding > limit - extent) {
@@ -108,14 +116,7 @@ ABIValueType *ABICreateStructType(
         return nullptr;
     }
     storage->elements.push_back(nullptr);
-    storage->aggregate.elements = storage->elements.data();
-    storage->offsets.resize(count);
-    // libffi otherwise initializes aggregate layout lazily during preparation.
-    // Complete it before publishing a type shared by concurrent interfaces.
-    if (ffi_get_struct_offsets(FFI_DEFAULT_ABI, &storage->aggregate, storage->offsets.data()) != FFI_OK) {
-        fail(error, ABIFailureUnsupportedDeclaration, "The aggregate cannot be represented by the platform C ABI.");
-        return nullptr;
-    }
+    storage->aggregate = {extent + tailPadding, aggregateAlignment, FFI_TYPE_STRUCT, storage->elements.data()};
     return new ABIValueType{std::move(storage)};
 }
 

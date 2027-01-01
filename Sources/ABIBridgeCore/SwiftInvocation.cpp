@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <ptrauth.h>
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -49,6 +50,7 @@ const void *ABISignSwiftClosureFunction(ABIUnmanagedFunction function, uint16_t 
 namespace {
 using abibridge::TypeStorage;
 
+// Fixed-width fields keep the assembly offsets identical on arm64_32.
 struct CallFrame {
     uint64_t integers[8]{};
     uint64_t floating[8]{};
@@ -142,7 +144,7 @@ Layout lower(TypeStorage &type) {
         }
         result.components.push_back(field);
     }
-    // Each supported scalar occupies one hardware register.
+    // Pointer width controls coalescing. Even on arm64_32 an Int64 fits in one register.
     result.indirect = result.components.size() > 4;
     return result;
 }
@@ -776,7 +778,7 @@ struct alignas(16) SwiftAsyncBridgeContext {
     SwiftAsyncHeader *callee;
     SwiftExecutorRef executor;
 };
-static_assert(sizeof(SwiftAsyncBridgeContext) == 48);
+static_assert(sizeof(SwiftAsyncBridgeContext) == (sizeof(void *) == 8 ? 48 : 32));
 
 struct SwiftAsyncTransfer {
     CallFrame values;
@@ -1333,7 +1335,7 @@ struct alignas(16) SwiftAsyncCallbackContext {
     SwiftAsyncHeader *body;
     SwiftExecutorRef executor;
 };
-static_assert(sizeof(SwiftAsyncCallbackContext) == 48);
+static_assert(sizeof(SwiftAsyncCallbackContext) == (sizeof(void *) == 8 ? 48 : 32));
 extern "C" __attribute__((swiftasynccall))
 void ABISwiftAsyncCallbackBodyResume(swift::AsyncContext * __attribute__((swift_async_context)));
 extern "C" void ABISwiftAsyncCallbackFinish(void);
@@ -1413,7 +1415,8 @@ extern "C" SwiftAsyncTransfer *ABIPrepareSwiftAsyncCallback(
             // The prologue reserved an entire transfer record. Preserve every
             // incoming register and stack word for a raw generic mismatch.
             auto *transfer = reinterpret_cast<SwiftAsyncTransfer *>(incoming);
-            std::memcpy(&transfer->function, &callback->fallback, sizeof(callback->fallback));
+            // Zero-extend the pointer on arm64_32. The trampoline loads all of x16.
+            transfer->function = std::bit_cast<uintptr_t>(callback->fallback);
             transfer->asyncContext = reinterpret_cast<uintptr_t>(bridge);
             transfer->values.stackSize = 0;
 #if __has_feature(ptrauth_calls)

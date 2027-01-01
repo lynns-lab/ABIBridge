@@ -1,5 +1,6 @@
 import ABIBridge
 import ABIBridgeCore
+import ABIBridgeCore.Backend
 import ABIBridgeObjCXX
 import ABIBridgeObjCXX.Backend
 import CoreGraphics
@@ -189,6 +190,13 @@ struct ObjectiveCAggregateTests {
         defer { ABIReleaseValueType(type); if let failure { ABIReleaseResolutionFailure(failure) } }
         #expect(failure == nil)
         #expect(ABIValueTypeGetSize(type) == Int.max)
+
+        let call = ABICreateCCallInterface(type, nil, 0, &failure)
+        defer { if let call { ABIReleaseCallInterface(call) } }
+        #expect(call == nil)
+        #expect(
+            ABIResolutionFailureGetCode(try #require(failure)) == ABIFailureUnsupportedDeclaration
+        )
     }
 
     @Test func unrepresentableArrayByteExtentsReturnAnError() {

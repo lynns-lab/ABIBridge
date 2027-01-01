@@ -4,7 +4,7 @@ Distinguish the architecture of an inspected image from the ABI used by the call
 
 ## Supported architectures
 
-ABIBridge supports arm64 and arm64e. The minimum watchOS version is 27, where Xcode builds only arm64 by default.
+ABIBridge supports arm64, arm64e, and arm64_32. On watchOS, arm64_32 uses 32-bit pointers and 64-bit registers. The watchOS simulator on Apple silicon uses arm64. Compiler checks cover arm64_32 separately.
 
 ## Inspect metadata independently of execution
 

@@ -6,10 +6,10 @@ import MachO
 import MachOKit
 import Synchronization
 
-extension nlist_64 {
-    // Debugging records use the entire type byte and can overlap N_SECT.
-    // The external and private-external bits do not change the definition.
-    var typeWithoutVisibility: Int32 { Int32(n_type) & (N_STAB | N_TYPE) }
+// Debugging records use the entire type byte and can overlap N_SECT.
+// The external and private-external bits do not change the definition.
+func typeWithoutVisibility(_ type: UInt8) -> Int32 {
+    Int32(type) & (N_STAB | N_TYPE)
 }
 
 package struct IndexedSymbol: Hashable, Sendable {
@@ -718,12 +718,16 @@ final class SymbolTables {
     deinit { freed?() }
     #endif
     private let macho: MachOImage
+    #if arch(arm64_32)
+    private lazy var exportTrie = macho.exportTrie32
+    #else
     private lazy var exportTrie = macho.exportTrie.map {
         UnsafeBufferPointer(
             start: $0.basePointer.assumingMemoryBound(to: UInt8.self),
             count: $0.exportSize
         )
     }
+    #endif
     private var localSymbols: [IndexedSymbol] = []
     private var swiftTableIndices: [Int]?
     private var swiftFallbackTableIndices: [Int] = []
@@ -808,10 +812,10 @@ final class SymbolTables {
         )
         self.macho = macho
         let slide = identity.slide
-        sections = macho.sections.compactMap { section in
-            guard section.address >= 0, section.size > 0,
-                let start = SymbolIndex.slid(UInt64(section.address), by: slide),
-                UInt64(section.size) <= UInt64.max - start
+        sections = macho.nativeSections.compactMap { section in
+            guard section.layout.size > 0,
+                let start = SymbolIndex.slid(UInt64(section.layout.addr), by: slide),
+                UInt64(section.layout.size) <= UInt64.max - start
             else { return nil }
             let threadLocal: Bool
             switch section.flags.type {
@@ -822,7 +826,7 @@ final class SymbolTables {
             default: threadLocal = false
             }
             return SymbolSection(
-                range: start..<(start + UInt64(section.size)),
+                range: start..<(start + UInt64(section.layout.size)),
                 code: section.flags.attributes.contains(.pure_instructions)
                     || section.flags.attributes.contains(.some_instructions),
                 vtable: section.sectionName == "__const"
@@ -947,31 +951,20 @@ final class SymbolTables {
 
     private func tableSymbols(matching predicate: (UnsafePointer<CChar>) -> Bool) -> [IndexedSymbol]
     {
-        if let table = macho.symbols64 {
-            var result: [IndexedSymbol] = []
-            var index = 0
-            while index < table.numberOfSymbols {
-                let entry = table.symbols[index]
-                index += 1
-                guard case N_SECT = entry.typeWithoutVisibility else { continue }
-                let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
-                guard predicate(name) else { continue }
-                if let symbol = sectionSymbol(name: name, value: entry.n_value) {
-                    result.append(symbol)
-                }
-            }
-            return result
-        }
-        func collect(_ symbols: some Sequence<MachOImage.Symbol>) -> [IndexedSymbol] {
-            symbols.compactMap { symbol in
-                guard case .sect(let value) = symbol.value, predicate(symbol.nameC) else {
-                    return nil
-                }
-                return sectionSymbol(name: symbol.nameC, value: value)
+        guard let table = macho.nativeSymbols else { return [] }
+        var result: [IndexedSymbol] = []
+        var index = 0
+        while index < table.numberOfSymbols {
+            let entry = table.symbols[index]
+            index += 1
+            guard case N_SECT = typeWithoutVisibility(entry.n_type) else { continue }
+            let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
+            guard predicate(name) else { continue }
+            if let symbol = sectionSymbol(name: name, value: UInt64(entry.n_value)) {
+                result.append(symbol)
             }
         }
-        if let symbols = macho.symbols32 { return collect(symbols) }
-        return []
+        return result
     }
 
     // Keep offsets rather than names: another module can reuse the language
@@ -981,7 +974,7 @@ final class SymbolTables {
         descriptorKind: DescriptorKind? = nil,
         matching predicate: (UnsafePointer<CChar>) -> Bool
     ) -> [IndexedSymbol] {
-        guard let table = macho.symbols64 else { return tableSymbols(matching: predicate) }
+        guard let table = macho.nativeSymbols else { return [] }
         if swiftTableIndices == nil {
             var indexes: [Int] = []
             var fallbackIndexes: [Int] = []
@@ -991,7 +984,7 @@ final class SymbolTables {
                 let entry = table.symbols[index]
                 let current = index
                 index += 1
-                guard case N_SECT = entry.typeWithoutVisibility else { continue }
+                guard case N_SECT = typeWithoutVisibility(entry.n_type) else { continue }
                 let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
                 guard let body = SwiftModuleFilter.mangledBody(of: name) else { continue }
                 indexes.append(current)
@@ -1023,7 +1016,7 @@ final class SymbolTables {
             let entry = table.symbols[index]
             let name = table.stringBase.advanced(by: Int(entry.n_un.n_strx))
             guard predicate(name),
-                let symbol = sectionSymbol(name: name, value: entry.n_value)
+                let symbol = sectionSymbol(name: name, value: UInt64(entry.n_value))
             else { continue }
             matches.append(symbol)
         }

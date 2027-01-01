@@ -3,6 +3,77 @@ import MachO
 import MachOKit
 import Darwin
 
+// MachOKit's protocol accessors convert addresses to Int. Shared-cache addresses
+// on arm64_32 can use the high bit, so read the unsigned Mach-O fields directly.
+extension MachOImage {
+    #if arch(arm64_32)
+    var nativeSections: [MachOKit.Section] { sections32 }
+    var nativeSegments: AnySequence<SegmentCommand> { segments32 }
+    var nativeSymbols: Symbols32? { linkEditSymbols32 }
+    #else
+    var nativeSections: [Section64] { sections64 }
+    var nativeSegments: AnySequence<SegmentCommand64> { segments64 }
+    var nativeSymbols: Symbols64? { symbols64 }
+    #endif
+
+    var dyldInfoCommand: dyld_info_command? {
+        (loadCommands.info(of: LoadCommand.dyldInfo)
+            ?? loadCommands.info(of: LoadCommand.dyldInfoOnly))?.layout
+    }
+
+    // MachOKit 0.57.0 converts both VM addresses to Int before subtracting.
+    // Keep the arithmetic unsigned until the file offset has been applied.
+    private var linkEditBase32: UInt? {
+        guard let text = segments32.first(where: { $0.segmentName == "__TEXT" }),
+            let linkedit = segments32.first(where: { $0.segmentName == "__LINKEDIT" })
+        else { return nil }
+        return UInt(bitPattern: ptr) &- UInt(text.vmaddr) &+ UInt(linkedit.vmaddr)
+            &- UInt(linkedit.fileoff)
+    }
+
+    typealias Symbols32 = (
+        symbols: UnsafePointer<nlist>, stringBase: UnsafePointer<CChar>, numberOfSymbols: Int
+    )
+
+    var linkEditSymbols32: Symbols32? {
+        guard let table = loadCommands.info(of: LoadCommand.symtab), let base = linkEditBase32,
+            let symbols = UnsafePointer<nlist>(bitPattern: base &+ UInt(table.symoff)),
+            let names = UnsafePointer<CChar>(bitPattern: base &+ UInt(table.stroff))
+        else { return nil }
+        return (symbols, names, Int(table.nsyms))
+    }
+
+    var exportTrie32: UnsafeBufferPointer<UInt8>? {
+        let offset: UInt32
+        let size: UInt32
+        if let info = dyldInfoCommand {
+            offset = info.export_off
+            size = info.export_size
+        } else if let exports = loadCommands.info(of: LoadCommand.dyldExportsTrie) {
+            offset = exports.dataoff
+            size = exports.datasize
+        } else {
+            return nil
+        }
+        guard size > 0, let base = linkEditBase32,
+            let start = UnsafePointer<UInt8>(bitPattern: base &+ UInt(offset))
+        else { return nil }
+        return UnsafeBufferPointer(start: start, count: Int(size))
+    }
+}
+
+extension MachOFile {
+    #if arch(arm64_32)
+    var nativeSections: [MachOKit.Section] { sections32 }
+    var nativeSegments: AnySequence<SegmentCommand> { segments32 }
+    var nativeSymbols: Symbols? { symbols32 }
+    #else
+    var nativeSections: [Section64] { sections64 }
+    var nativeSegments: AnySequence<SegmentCommand64> { segments64 }
+    var nativeSymbols: Symbols64? { symbols64 }
+    #endif
+}
+
 package struct OriginalImageMetadata {
     package let image: NativeImage
     package let file: MachOFile
@@ -296,16 +367,16 @@ package struct OriginalImageMetadata {
         guard !unslid.overflow else { throw unavailable("original relative address overflow") }
         let location = UInt64(bitPattern: unslid.partialValue)
         guard
-            let segment = file.segments.first(where: {
-                location >= UInt64($0.virtualMemoryAddress)
-                    && location - UInt64($0.virtualMemoryAddress) < UInt64($0.fileSize)
+            let segment = file.nativeSegments.first(where: {
+                location >= UInt64($0.vmaddr)
+                    && location - UInt64($0.vmaddr) < UInt64($0.filesize)
             })
         else { throw unavailable("relative field is not file-backed") }
-        let offset = location - UInt64(segment.virtualMemoryAddress)
-        guard UInt64(segment.fileSize) - offset >= 4 else {
+        let offset = location - UInt64(segment.vmaddr)
+        guard UInt64(segment.filesize) - offset >= 4 else {
             throw unavailable("relative field exceeds its file-backed range")
         }
-        let position = UInt64(segment.fileOffset).addingReportingOverflow(offset)
+        let position = UInt64(segment.fileoff).addingReportingOverflow(offset)
         guard !position.overflow, let position = Int(exactly: position.partialValue) else {
             throw unavailable("relative field file offset overflow")
         }

@@ -3,6 +3,7 @@
 import ABIBridgeTestSupport
 import Foundation
 import MachO
+import MachOKit
 import Testing
 
 struct SymbolIndexStorageTests {
@@ -18,6 +19,42 @@ struct SymbolIndexStorageTests {
                 loadGeneration: 1
             )
             body(SymbolTables(identity: identity), address)
+        }
+    }
+
+    @Test func linkEditTablesAcrossTheSigned32BitBoundary() throws {
+        let trie: [UInt8] = [0, 1, 65, 0, 5, 2, 0, 42, 0]
+        var fixture = ImageMetadataFixture(
+            wide: false,
+            preferredAddress: 0x7fff_ff00,
+            linkeditCommand: LC_DYLD_EXPORTS_TRIE,
+            payload: trie
+        )
+        let command =
+            fixture.linkeditOffset + MemoryLayout<segment_command>.size
+            + MemoryLayout<linkedit_data_command>.size
+        fixture.store(UInt32(4), at: 16)
+        fixture.store(
+            UInt32(command + MemoryLayout<symtab_command>.size - fixture.headerSize),
+            at: 20
+        )
+        fixture.store(LC_SYMTAB, at: command)
+        fixture.store(UInt32(MemoryLayout<symtab_command>.size), at: command + 4)
+        fixture.store(UInt32(528), at: command + 8)
+        fixture.store(UInt32(1), at: command + 12)
+        fixture.store(UInt32(540), at: command + 16)
+        fixture.store(UInt32(2), at: command + 20)
+        fixture.store(UInt32(0x8000_0080), at: 528 + 8)
+        fixture.store(UInt8(ascii: "A"), at: 540)
+        try fixture.withImage { address, _ in
+            let image = MachOImage(
+                ptr: try #require(UnsafePointer<mach_header>(bitPattern: UInt(address)))
+            )
+            let table = try #require(image.linkEditSymbols32)
+            #expect(table.numberOfSymbols == 1)
+            #expect(table.symbols[0].n_value == 0x8000_0080)
+            #expect(String(cString: table.stringBase) == "A")
+            #expect(Array(try #require(image.exportTrie32)) == trie)
         }
     }
 

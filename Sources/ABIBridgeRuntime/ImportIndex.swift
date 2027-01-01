@@ -114,13 +114,11 @@ package struct ImportMetadata {
         macho = MachOImage(
             ptr: UnsafePointer<mach_header>(bitPattern: UInt(image.identity.headerAddress))!
         )
-        if macho.is64Bit {
-            segments = macho.segments64.map { ($0.vmaddr, $0.vmsize) }
-        } else {
-            segments = macho.segments32.map { (UInt64($0.vmaddr), UInt64($0.vmsize)) }
-        }
+        segments = macho.nativeSegments.map { (UInt64($0.vmaddr), UInt64($0.vmsize)) }
         libraries = macho.dependencies.map { $0.dylib.name }
-        sections = macho.sections.map { (UInt64($0.address), UInt64($0.size), $0.flags.type) }
+        sections = macho.nativeSections.map {
+            (UInt64($0.layout.addr), UInt64($0.layout.size), $0.flags.type)
+        }
     }
 
     package func unavailable(_ message: String) -> ABIResolutionError {
@@ -181,11 +179,19 @@ package struct ImportMetadata {
     }
 
     package func read() throws -> [RuntimeImportedReference] {
-        if macho.dyldChainedFixups != nil { return try chained() }
-        let normal = macho.bindOperations.map(Array.init) ?? []
-        let lazy = macho.lazyBindOperations.map(Array.init) ?? []
-        let weak = macho.weakBindOperations.map(Array.init) ?? []
-        if !normal.isEmpty || !lazy.isEmpty || !weak.isEmpty {
+        if let fixups = macho.loadCommands.info(of: LoadCommand.dyldChainedFixups),
+            fixups.datasize > 0
+        {
+            return try chained()
+        }
+        // dyld clears the bind streams in cached images. Constructing even an empty
+        // MachOKit sequence would convert the __LINKEDIT address to a signed Int.
+        if let info = macho.dyldInfoCommand,
+            info.bind_size != 0 || info.lazy_bind_size != 0 || info.weak_bind_size != 0
+        {
+            let normal = macho.bindOperations.map(Array.init) ?? []
+            let lazy = macho.lazyBindOperations.map(Array.init) ?? []
+            let weak = macho.weakBindOperations.map(Array.init) ?? []
             var result = try opcodes(normal) + opcodes(lazy, lazy: true)
             var positions: [UInt64: Int] = [:]
             for (index, reference) in result.enumerated() { positions[reference.address] = index }
@@ -352,7 +358,7 @@ package struct ImportMetadata {
         let symbols = Array(macho.symbols)
         let width = MemoryLayout<UnsafeRawPointer>.size
         var result: [RuntimeImportedReference] = []
-        for section in macho.sections {
+        for section in macho.nativeSections {
             guard let type = section.flags.type,
                 [.lazy_symbol_pointers, .non_lazy_symbol_pointers, .lazy_dylib_symbol_pointers]
                     .contains(type)
@@ -360,10 +366,9 @@ package struct ImportMetadata {
             guard let start = section.indirectSymbolIndex,
                 let count = section.numberOfIndirectSymbols,
                 start >= 0, start <= table.count, count >= 0, count <= table.count - start,
-                section.address >= 0,
                 let segment = segments.indices.first(where: {
-                    UInt64(section.address) >= segments[$0].address
-                        && UInt64(section.address) - segments[$0].address < segments[$0].size
+                    UInt64(section.layout.addr) >= segments[$0].address
+                        && UInt64(section.layout.addr) - segments[$0].address < segments[$0].size
                 })
             else { throw unavailable("indirect section exceeds its image metadata") }
             for slot in 0..<count {
@@ -381,7 +386,7 @@ package struct ImportMetadata {
                     descriptor.libraryOrdinal == 255
                     ? -1 : descriptor.libraryOrdinal == 254 ? -2 : Int(descriptor.libraryOrdinal)
                 let offset =
-                    UInt64(section.address) - segments[segment].address + UInt64(slot * width)
+                    UInt64(section.layout.addr) - segments[segment].address + UInt64(slot * width)
                 result.append(
                     try reference(
                         symbol.name,

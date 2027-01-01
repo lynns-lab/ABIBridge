@@ -4,8 +4,8 @@ Resolve mangled Swift and C++ symbols by source-level name, and call supported n
 
 ## Requirements
 
-- iOS 18.0+, macOS 15.0+, visionOS 2.0+, watchOS 27+, or tvOS 18.0+
-- arm64 or arm64e
+- iOS 18.0+, macOS 15.0+, visionOS 2.0+, watchOS 11.0+, or tvOS 18.0+
+- arm64, arm64e, or arm64_32 (watchOS)
 - Xcode on macOS with Swift 6.4+
 
 In Xcode, add `https://github.com/lynns-lab/ABIBridge` as a package dependency and select the `ABIBridge` product. Add `ABIBridgeSwiftUI` if you need to display native SwiftUI views.
@@ -143,7 +143,7 @@ For build and test instructions, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Symbol resolution uses [MachOKit](https://github.com/p-x9/MachOKit) to read Mach-O images and dyld shared caches. Objective-C type decoding uses [ObjCTypeDecodeKit](https://github.com/p-x9/swift-objc-dump). Thank you to [p-x9](https://github.com/p-x9) and the contributors to [MachOKit](https://github.com/p-x9/MachOKit/graphs/contributors) and [swift-objc-dump](https://github.com/p-x9/swift-objc-dump/graphs/contributors).
 
-The C ABI backend uses [libffi](https://github.com/libffi/libffi), packaged for SwiftPM by [ZDLibffi](https://github.com/faimin/ZDLibffi). ABIBridge uses [a fork](https://github.com/lynnswap/ZDLibffi) with arm64e authentication fixes. Thank you to their authors and contributors.
+The C ABI backend uses [libffi](https://github.com/libffi/libffi), packaged for SwiftPM by [ZDLibffi](https://github.com/faimin/ZDLibffi). ABIBridge uses [a fork](https://github.com/lynns-lab/ZDLibffi) with fixes for arm64e pointer authentication and arm64_32 callbacks. Thank you to their authors and contributors.
 
 ## License
 

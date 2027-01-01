@@ -6,7 +6,11 @@
 .p2align 3
 _ABIInvokeSwiftAsyncTu:
     .long _ABIInvokeSwiftAsync - _ABIInvokeSwiftAsyncTu
+#if __SIZEOF_POINTER__ == 8
     .long 48
+#else
+    .long 32
+#endif
 
 .text
 .globl _ABIInvokeSwiftAsync
