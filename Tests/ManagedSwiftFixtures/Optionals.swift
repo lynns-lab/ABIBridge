@@ -185,9 +185,7 @@ public struct OptionalRuntimeRecord {
     pair.map { "\($0.0.name)#\($0.0.count)@\($0.1)" } ?? "nil"
 }
 
-// Optionals of scalars and pointers pass as their enum storage: `UInt32?` as
-// one integer, `Int64?` and `Double?` as a payload and a tag byte, `Bool?` in
-// its payload's spare bits, and a pointer with nil as the null pointer.
+// The compiler probes check the payload and tag in pointer-sized chunks.
 @inline(never) public func incrementedOptionalUInt32(_ value: UInt32?) -> UInt32? {
     value.map { $0 &+ 1 }
 }

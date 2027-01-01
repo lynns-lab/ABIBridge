@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that Swift passes Optionals of scalars and pointers as their enum storage.
+"""Check how Swift passes the Optional fixtures on each target.
 
 ABIBridge passes such an Optional as integer data over its storage, in
 pointer-sized chunks (#438). This probe compiles the Optional fixtures and
@@ -21,6 +21,9 @@ WIDE = {
     "invertedOptional": "i8",
     "advancedOptionalPointer": "i64",
     "describeOptionalScalars": "i64, i64, i8, i64, i8, i8, i64",
+    "describeOptionalFrozenRecord": "i64, i64, i64",
+    "describeOptionalScreenBox": "i64, i64, i8",
+    "firstOptionalFloat": "i64, i64, i64",
 }
 NARROW = {
     "incrementedOptionalUInt32": "i32, i8",
@@ -29,6 +32,9 @@ NARROW = {
     "invertedOptional": "i8",
     "advancedOptionalPointer": "i32",
     "describeOptionalScalars": "i32, i8, i32, i32, i8, i32, i32, i8, i8, i32",
+    "describeOptionalFrozenRecord": "ptr",
+    "describeOptionalScreenBox": "ptr",
+    "firstOptionalFloat": "ptr",
 }
 TARGETS = [
     ("arm64-apple-macos15.0", "macosx", WIDE),

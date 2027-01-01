@@ -155,7 +155,13 @@ struct NativeMemoryTests {
         var oracleByte: UInt8 = 0
         var oracleCount: vm_size_t = 0
         let oracleCode = withUnsafeMutablePointer(to: &oracleByte) {
-            vm_read_overwrite(mach_task_self_, address + UInt(page), 1, UInt(bitPattern: $0), &oracleCount)
+            vm_read_overwrite(
+                mach_task_self_,
+                vm_address_t(address + UInt(page)),
+                1,
+                vm_address_t(UInt(bitPattern: $0)),
+                &oracleCount
+            )
         }
         #expect(oracleCode != KERN_SUCCESS)
         let partial = region.read()

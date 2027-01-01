@@ -64,7 +64,9 @@ The caller must establish the declaration's indirect convention. Selecting opaqu
 
 ## Describe Optionals
 
-Swift passes an Optional as its enum storage, the payload and tag as integer data, or by address when its payload is address-only, whatever ABI describes the Optional. ABIBridge derives that convention from the payload's, so an Optional of a built-in value, or of a value with an explicit or inferred convention, needs no ABI of its own: `UInt32?` passes in one integer register, and nil as `0x1_0000_0000`.
+Swift passes an Optional's enum storage as pointer-sized integer components. It passes the Optional by address when the payload is address-only or the storage needs more than four components. ABIBridge derives the convention from the payload, so an Optional of a built-in value or a value with an explicit or inferred convention needs no ABI of its own.
+
+For example, on arm64 and arm64e, `UInt32?` uses one integer register and the compiler can pass `nil` as `0x1_0000_0000`. On arm64_32, the payload and tag occupy separate registers. A tag of `1` indicates `nil`.
 
 An explicit ABI for such an Optional, a `valueABIs:` entry or a conformance, must pass the same way. Otherwise preparation throws ``ABIResolutionError/unsupportedDeclaration(_:)``, naming both conventions, instead of passing the Optional by address or in floating-point registers. When ABIBridge cannot establish the payload's convention, describe the payload rather than the Optional; the Optional then follows it.
 

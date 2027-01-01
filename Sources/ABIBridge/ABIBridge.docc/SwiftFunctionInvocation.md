@@ -30,7 +30,7 @@ Use a complete name such as `Example.decorate(Swift.String) -> Swift.String` whe
 | --- | --- | --- |
 | `Swift.Int32` | `UInt32` | Both use the same integer register layout. |
 | A class | `AnyObject` | Both pass an object reference. |
-| `(Swift.Double, Swift.Double)` parameter | `CGPoint` | The tuple expands into two floating-point components. |
+| `(Swift.Double, Swift.Double)` on arm64 and arm64e, `(Swift.Float, Swift.Float)` on arm64_32 | `CGPoint` parameter | Each tuple element has the same type as the underlying scalar of `CGFloat`. |
 | A C function pointer or block | `UnsafeRawPointer` or `AnyObject` | Each passes as one pointer. |
 
 For example, requesting `Double` or `String` for `Swift.Int32` throws ``ABIResolutionError/signatureMismatch(_:)``. The error identifies the argument or result. Matching the layout alone doesn't guarantee correct ownership. An ``ABIBridgeValue`` wrapper must also copy and destroy the value as the native type does.
@@ -166,7 +166,7 @@ Sets and dictionaries return elements in iteration order. On input, a set keeps 
 
 ### Optional representations
 
-An optional's payload and tag pass as integer data. For example, `UInt32?` takes one integer register and `Double?` takes two. Where a payload has an unused representation, as in `Bool?`, it can represent `nil`. The bridge rejects nonpointer `ABIBridgeValue?` and optionals of thin metatypes.
+Swift splits an optional's payload and tag into pointer-sized integer components. On arm64 and arm64e, `UInt32?` takes one integer register and `Double?` takes two. On arm64_32 they take two and three registers, respectively. A payload with an unused representation, such as `Bool`, can use it for `nil`. The bridge rejects nonpointer `ABIBridgeValue?` and optionals of thin metatypes.
 
 An optional closure that depends on generic parameters uses the declaration's abstraction, like a nonoptional closure. A `NativeSwiftValue` containing an optional closure uses Swift's storage for that type. An explicit ABI must describe the same convention.
 

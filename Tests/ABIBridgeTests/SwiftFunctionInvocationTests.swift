@@ -33,7 +33,9 @@ import Testing
 @inline(never) public func swiftABIAnswer() -> Int32 { 42 }
 @inline(never) public func swiftABINegative(_ value: Int8) -> Int8 { value - 1 }
 @inline(never) public func swiftABINegate(_ value: Bool) -> Bool { !value }
-@inline(never) public func swiftABIPointSum(_ point: (Double, Double)) -> Double {
+@inline(never) public func swiftABIPointSum(
+    _ point: (CGFloat.NativeType, CGFloat.NativeType)
+) -> CGFloat.NativeType {
     point.0 + point.1
 }
 @inline(never) public func swiftABIPairSum(_ pair: (Int32, Int32)) -> Int32 { pair.0 &+ pair.1 }
@@ -398,11 +400,12 @@ struct SwiftFunctionInvocationTests {
     @Test func completeNamesCompareTheSlotsOfTupleParameters() throws {
         // A tuple parameter expands into its elements, which a struct with the
         // same fields puts in the same registers.
+        let scalar = String(reflecting: CGFloat.NativeType.self)
         let sum = try ABIRuntime.shared.resolveAndWait(
             .swift(
                 .function(
-                    "ABIBridgeTests.swiftABIPointSum((Swift.Double, Swift.Double)) -> Swift.Double",
-                    as: ((CGPoint) -> Double).self
+                    "ABIBridgeTests.swiftABIPointSum((\(scalar), \(scalar))) -> \(scalar)",
+                    as: ((CGPoint) -> CGFloat.NativeType).self
                 )
             )
         )
