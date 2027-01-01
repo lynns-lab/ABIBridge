@@ -2,7 +2,6 @@
 """Verify SwiftUI value lowering using an independently compiled client."""
 import json
 from pathlib import Path
-import re
 import subprocess
 
 
